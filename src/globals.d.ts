@@ -201,3 +201,7 @@ declare module 'node:url' {
   export function fileURLToPath(url: string): string;
   export function pathToFileURL(path: string): { href: string };
 }
+
+declare module 'node:util' {
+  export function isDeepStrictEqual(a: unknown, b: unknown): boolean;
+}

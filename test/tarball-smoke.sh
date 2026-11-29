@@ -68,4 +68,25 @@ env PATH="$STRICT" "$BIN" remove 'demo@smoke' --target cursor --json | grep -q '
 
 echo "== legacy bin alias =="
 env PATH="$STRICT" "$T/prefix/node_modules/.bin/plgnz" --version --json | grep -q '"name":"plugnz"'
-echo "tarball-smoke: ALL GREEN (npx-installation shape verified)"
+
+echo "== inspect the installed library on Node and Bun =="
+cat >"$T/prefix/inspect.mjs" <<'JS'
+import assert from 'node:assert/strict';
+import { inspectPlugin, capturePlugin } from 'plugnz';
+const result = inspectPlugin(process.argv[2]);
+assert.equal(result.name, 'demo');
+assert.equal(result.skills[0].name, 'example');
+assert.match(result.skills[0].text, /Tarball smoke skill/);
+assert.deepEqual(result.mcpServers, {});
+assert.equal(capturePlugin(process.argv[2]).revision, result.revision);
+JS
+env PATH="$STRICT" "$NODE_BIN" "$T/prefix/inspect.mjs" "$T/home/source/plugins/demo"
+bun "$T/prefix/inspect.mjs" "$T/home/source/plugins/demo"
+cat >"$T/prefix/inspect.mts" <<'TS'
+import { capturePlugin, inspectPlugin, type PluginInspection } from 'plugnz';
+const snapshot = capturePlugin('plugin');
+const plugin: PluginInspection = inspectPlugin(snapshot.directory);
+const revision: string = plugin.revision;
+TS
+node_modules/.bin/tsc --ignoreConfig --noEmit --module NodeNext --target es2022 --strict "$T/prefix/inspect.mts"
+echo "tarball-smoke: ALL GREEN (installed CLI and library verified)"

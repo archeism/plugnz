@@ -157,8 +157,7 @@ export class SemanticInventoryError extends Error {
  * component. A malformed semantic declaration is invalid Source input, not a
  * host capability gap.
  */
-export function inventoryPackageSemantics(plugin: PluginSource): PackageSemanticInventory {
-  const files = walkFiles(plugin.dir);
+export function inventoryPackageSemantics(plugin: PluginSource, files = listPackageFiles(plugin.dir)): PackageSemanticInventory {
   let portableAgents = false;
   try { portableAgents = planPortableAgents(plugin.dir, 'inventory') !== null; }
   catch (error) { invalid(errorDiagnostic(error)); }
@@ -403,7 +402,7 @@ function onePolicyValue(declarations: InvocationPolicyDeclaration[], direction: 
   return values.values().next().value ?? true;
 }
 
-function openingFrontmatter(raw: string, path: string): Record<string, unknown> | undefined {
+export function openingFrontmatter(raw: string, path: string): Record<string, unknown> | undefined {
   const match = OPENING_FRONTMATTER.exec(raw);
   if (match === null) return undefined;
   return parseYamlObject(match[1] ?? '', `frontmatter ${path}`);
@@ -484,6 +483,7 @@ function inventoryHooks(
   const readDocument = (path: string): HookObservation => {
     const cached = documents.get(path);
     if (cached !== undefined) return cached;
+    if (!files.includes(path)) invalid(`hook configuration is outside the package inventory: ${path}`);
     const value = parseJsonObject(join(root, path), `hook configuration ${path}`);
     if (Object.keys(value).some((field) => field !== 'hooks') || !isRecord(value['hooks'])) {
       invalid(`hook configuration ${path} must contain only a top-level hooks object`);
@@ -673,7 +673,7 @@ function validateHookHandler(hook: Record<string, unknown>, label: string): void
   invalid(`${label} has an unknown type or is missing required fields`);
 }
 
-function walkFiles(root: string): string[] {
+export function listPackageFiles(root: string): string[] {
   const files: string[] = [];
   const walk = (dir: string): void => {
     for (const entry of readdirSync(dir).sort()) {
@@ -854,7 +854,7 @@ function errorDiagnostic(error: unknown): string {
   return error instanceof Error && error.message.trim() !== '' ? error.message : String(error);
 }
 
-const OPENING_FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/u;
+const OPENING_FRONTMATTER = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/u;
 const MODEL_INVOCATION_ALIASES = ['disable-model-invocation', 'disable_model_invocation'] as const;
 const USER_INVOCATION_ALIASES = ['user-invocable', 'user_invocable'] as const;
 export const PERMISSION_FIELDS = [

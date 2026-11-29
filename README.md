@@ -42,3 +42,31 @@ Published on npm as `plugnz`; source repository: `archeism/plugnz`.
 
 Maintainers: see [publishing instructions](docs/publishing.md). Pushes to `main`
 automatically publish the next patch after local verification.
+
+### Inspect a local plugin from an application
+
+The `plugnz` package exports two synchronous ESM functions for Node 22+ and Bun.
+Pass a path to a single plugin directory containing a supported manifest. To
+bind a registration to reviewed bytes, capture the directory first.
+
+```js
+import { capturePlugin, inspectPlugin } from 'plugnz';
+
+const snapshot = capturePlugin('/projects/my-plugin');
+const plugin = inspectPlugin(snapshot.directory);
+if (snapshot.revision !== plugin.revision) throw new Error('Plugin snapshot changed');
+```
+
+`capturePlugin` uses plugnz's content-addressed local cache. The SHA-256
+revision covers the file paths, bytes and executable bits, excluding Git
+metadata. `inspectPlugin` only reads the supplied directory. It preserves skill
+Markdown and reports stdio MCP declarations with their authored arguments and
+environment. It never expands environment variables, runs a server or installs
+hooks. Keep server declarations local since their environment can include secrets.
+
+The returned `hooks`, `restrictions` and `unsupported` arrays identify source
+declarations that have no equivalent in the plain skill/stdio projection. A
+consumer must account for them before exposing the plugin to another harness.
+Explicit native installation still uses `plugnz install --target <host>`.
+Malformed or conflicting input throws an error. Supply stable source bytes
+during inspection and use the revision to check any persisted registration.

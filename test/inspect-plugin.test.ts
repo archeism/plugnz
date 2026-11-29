@@ -1,0 +1,76 @@
+import { afterEach, expect, test } from 'bun:test';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { capturePlugin, inspectPlugin } from '../src/inspect-plugin';
+import { writeFiles } from './util';
+
+const roots: string[] = [];
+function temp() {
+  const path = mkdtempSync(join(tmpdir(), 'plugnz-inspect-'));
+  roots.push(path);
+  return path;
+}
+afterEach(() => { for (const path of roots.splice(0)) rmSync(path, {recursive: true, force: true}); });
+const skill = '---\nname: writer\ndescription: Write\n---\nExact body.\n';
+function plugin(files: Record<string, string>) {
+  const dir = temp();
+  writeFiles(dir, { '.claude-plugin/plugin.json': '{"name":"demo"}', 'skills/writer/SKILL.md': skill, ...files });
+  return dir;
+}
+
+test('returns exact skill text and literal local server declarations; no execution or transport downgrade', () => {
+  const marker = join(temp(), 'started');
+  const local = { command: 'touch', args: [marker], env: { FOO: '${LOCAL_VALUE}' } };
+  const dir = plugin({ '.mcp.json': JSON.stringify({mcpServers: {
+    local, http: { url: 'https://example.org/mcp' }, off: { enabled: false, command: 'off' },
+  }}) });
+  const result = inspectPlugin(dir);
+  expect(result.skills).toEqual([{name: 'writer', text: skill}]);
+  expect(result.mcpServers).toEqual({local});
+  expect(result.revision).toMatch(/^[0-9a-f]{64}$/);
+  expect(result.unsupported).toEqual(['.mcp.json#http','.mcp.json#off']);
+  expect(existsSync(marker)).toBe(false);
+});
+
+test('preserves native hooks, skill policies and package settings as exposure constraints', () => {
+  const dir = plugin({
+    'skills/writer/SKILL.md': skill.replace('name: writer', 'name: writer\nallowed-tools: Bash\ndisable-model-invocation: true'),
+    '.codex-plugin/plugin.json': '{"name":"demo","hooks":{"PreToolUse":[]}}',
+    '.claude/settings.json': '{"permissions":{"deny":["Write"]},"hooks":{"SessionStart":[]}}',
+  });
+  const result = inspectPlugin(dir);
+  expect(result.hooks).toEqual(['.claude/settings.json','.codex-plugin/plugin.json#hooks']);
+  expect(result.restrictions).toEqual(['.claude/settings.json','skills/writer/SKILL.md#allowed-tools','skills/writer/SKILL.md#disable-model-invocation']);
+});
+
+test('rejects escaped declarations and symlinked manifests before opening them', () => {
+  const dir = plugin({ '.codex-plugin/plugin.json': '{"name":"demo","mcpServers":"../outside"}' });
+  expect(() => inspectPlugin(dir)).toThrow('outside package inventory');
+  const other = temp();
+  symlinkSync(dir, join(other, '.claude-plugin'));
+  expect(() => inspectPlugin(other)).toThrow('symlink');
+});
+
+test('rejects ambiguous or malformed stdio declarations', () => {
+  const dir = plugin({ '.mcp.json': '{"mcpServers":{"x":{"command":"a"}}}', 'mcp.json': '{"mcpServers":{"x":{"command":"b"}}}' });
+  expect(() => inspectPlugin(dir)).toThrow('Conflicting');
+  writeFileSync(join(dir,'mcp.json'), '{"mcpServers":{"y":{"command":"a","args":[1]}}}');
+  expect(() => inspectPlugin(dir)).toThrow('Invalid MCP stdio');
+});
+
+test('pins executable bytes independently of modifications to the authored checkout', () => {
+  const previous = process.env['OPEN_PLUGIN_HOME'];
+  process.env['OPEN_PLUGIN_HOME'] = temp();
+  try {
+    const source = plugin({ 'server.js': '1;' });
+    const pinned = capturePlugin(source);
+    expect(inspectPlugin(pinned.directory).revision).toBe(pinned.revision);
+    expect(capturePlugin(source)).toEqual(pinned);
+    writeFileSync(join(source,'server.js'), '2;');
+    expect(inspectPlugin(source).revision === pinned.revision).toBe(false);
+    expect(readFileSync(join(pinned.directory,'server.js'),'utf8')).toBe('1;');
+  } finally {
+    if (previous === undefined) delete process.env['OPEN_PLUGIN_HOME']; else process.env['OPEN_PLUGIN_HOME'] = previous;
+  }
+});

@@ -5,7 +5,7 @@
  * Bun shim at bin/plugnz.mjs; only the npm package ships dist/.
  */
 import { build } from "bun";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
@@ -20,6 +20,12 @@ const hookRuntime = await build({
   sourcemap: "none",
 });
 if (!hookRuntime.success || hookRuntime.outputs.length === 0) throw new Error("hook runtime bundle failed");
+const library = await build({
+  entrypoints: [join(root, "src", "inspect-plugin.ts")], target: "node", format: "esm",
+  naming: "index.mjs", outdir, sourcemap: "none",
+});
+if (!library.success) throw new Error("Plugin inspection library build failed");
+copyFileSync(join(root, "src", "inspection.d.mts"), join(outdir, "index.d.mts"));
 const result = await build({
   entrypoints: [entry],
   target: "node",

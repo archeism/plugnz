@@ -223,7 +223,7 @@ function pluginFromDir(dir: string, marketplace?: string, snapshotRoot: string =
 }
 
 /** Copy a local Source twice and retain one content-addressed immutable byte view. */
-function freezeLocalSource(source: string): string {
+export function freezeLocalSource(source: string): string {
   const snapshots = join(cacheRoot(), 'source-snapshots');
   if (isInside(source, snapshots)) throw new Error(`Local source contains plugnz's snapshot cache: ${source}`);
   mkdirSync(snapshots, { recursive: true });
@@ -239,7 +239,13 @@ function freezeLocalSource(source: string): string {
       if (fingerprintTree(assertSafeSourceTree(target)) !== fingerprint) throw new Error(`Cached Source snapshot is corrupt: ${target}`);
       return target;
     }
-    renameSync(candidate, target);
+    try {
+      renameSync(candidate, target);
+    } catch (error) {
+      // Concurrent captures of identical bytes converge on one verified tree.
+      if (!['ENOTEMPTY', 'EEXIST'].includes((error as { code: string }).code)) throw error;
+      if (fingerprintTree(assertSafeSourceTree(target)) !== fingerprint) throw new Error(`Cached Source snapshot is corrupt: ${target}`);
+    }
     return target;
   } finally {
     rmSync(candidate, { recursive: true, force: true });

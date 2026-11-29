@@ -8,6 +8,14 @@
     "type": "git",
     "url": "git+https://github.com/archeism/plugnz.git"
   },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "import": "./dist/index.mjs"
+    },
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json"
+  },
   "bin": {
     "plugnz": "dist/plugnz.mjs",
     "plgnz": "dist/plugnz.mjs"
