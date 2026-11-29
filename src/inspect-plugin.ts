@@ -11,6 +11,12 @@ const descriptiveFields = new Set([
   '$schema', 'name', 'version', 'description', 'author', 'license', 'homepage', 'repository', 'keywords',
   'hooks', 'mcpServers',
 ]);
+const skillFields = new Set([
+  'name', 'description', 'license', 'compatibility', 'metadata', 'argument-hint',
+  // Invocation policies are interpreted separately by the shared inventory.
+  'disable-model-invocation', 'disable_model_invocation', 'user-invocable', 'user_invocable',
+  ...PERMISSION_FIELDS,
+]);
 const stdioFields = new Set(['type', 'command', 'args', 'env', 'enabled']);
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -58,6 +64,7 @@ export const inspectPlugin: typeof InspectPlugin = directory => {
     const text = readFileSync(join(root, path), 'utf8');
     const meta = openingFrontmatter(text, path) ?? {};
     for (const key of PERMISSION_FIELDS) if (Object.hasOwn(meta, key)) restrictions.add(`${path}#${key}`);
+    for (const key of Object.keys(meta)) if (!skillFields.has(key)) unsupported.add(`${path}#${key}`);
     if (/!`[\s\S]*?`/u.test(text)) restrictions.add(`${path}#preprocessing`);
     return { name: path.slice('skills/'.length, -'/SKILL.md'.length), text };
   });
@@ -94,7 +101,10 @@ export const inspectPlugin: typeof InspectPlugin = directory => {
   }
   for (const path of inventory.manifestPaths) {
     const data = readJson(join(root, path))!;
-    for (const key of Object.keys(data)) if (!descriptiveFields.has(key)) unsupported.add(`${path}#${key}`);
+    for (const key of Object.keys(data)) {
+      if (key === 'skills' && typeof data.skills === 'string' && /^(?:\.\/)?skills\/?$/u.test(data.skills)) continue;
+      if (!descriptiveFields.has(key)) unsupported.add(`${path}#${key}`);
+    }
     if (data.mcpServers !== undefined) {
       if (typeof data.mcpServers === 'string') {
         const pointer = data.mcpServers.replace(/^\.\//u, '');

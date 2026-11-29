@@ -74,3 +74,11 @@ test('pins executable bytes independently of modifications to the authored check
     if (previous === undefined) delete process.env['OPEN_PLUGIN_HOME']; else process.env['OPEN_PLUGIN_HOME'] = previous;
   }
 });
+
+test('accepts the conventional native skill root and surfaces skill behavior requiring a harness', () => {
+  const dir = plugin({
+    '.claude-plugin/plugin.json': '{"name":"demo","skills":"./skills/"}',
+    'skills/writer/SKILL.md': skill.replace('name: writer','name: writer\ncontext: fork'),
+  });
+  expect(inspectPlugin(dir).unsupported).toEqual(['skills/writer/SKILL.md#context']);
+});
