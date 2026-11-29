@@ -157,7 +157,11 @@ export class SemanticInventoryError extends Error {
  * component. A malformed semantic declaration is invalid Source input, not a
  * host capability gap.
  */
-export function inventoryPackageSemantics(plugin: PluginSource, files = listPackageFiles(plugin.dir)): PackageSemanticInventory {
+export function inventoryPackageSemantics(
+  plugin: PluginSource,
+  inspection?: { files: string[]; allowMcpFileReference: true },
+): PackageSemanticInventory {
+  const files = inspection?.files ?? listPackageFiles(plugin.dir);
   let portableAgents = false;
   try { portableAgents = planPortableAgents(plugin.dir, 'inventory') !== null; }
   catch (error) { invalid(errorDiagnostic(error)); }
@@ -215,7 +219,11 @@ export function inventoryPackageSemantics(plugin: PluginSource, files = listPack
   const invocationPolicies = skills.map((path) => inventorySkillPolicy(plugin.dir, path));
   const manifest = manifests[0];
   if (manifest?.mcpServers !== undefined) {
-    if (!isRecord(manifest.mcpServers)) invalid('plugin manifest mcpServers must be an object');
+    // Native Codex can name a configuration file. Inspection resolves it in
+    // the validated file inventory. Existing lifecycle targets retain their
+    // own admission rules for this native format.
+    const reference = inspection?.allowMcpFileReference && typeof manifest.mcpServers === 'string';
+    if (!isRecord(manifest.mcpServers) && !reference) invalid('plugin manifest mcpServers must be an object');
     mcp.push(`${manifest.path}#mcpServers`);
   }
   const autoUpdate: AutoUpdateDeclaration[] = [];

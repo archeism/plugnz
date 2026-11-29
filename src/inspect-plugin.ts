@@ -2,11 +2,12 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { capturePlugin as CapturePlugin, inspectPlugin as InspectPlugin, StdioServerDeclaration } from './inspection.mjs';
-import { readJson, specMcpServers } from './mcp';
+import { readJson } from './mcp';
 import { inventoryPackageSemantics, listPackageFiles, openingFrontmatter, PERMISSION_FIELDS } from './semantic-inventory';
 import { fingerprintSourceTree } from './fingerprint';
 import { freezeLocalSource, readPluginManifest } from './source';
 
+const nativeManifests = ['.codex-plugin/plugin.json', '.zcode-plugin/plugin.json'];
 const descriptiveFields = new Set([
   '$schema', 'name', 'version', 'description', 'author', 'license', 'homepage', 'repository', 'keywords',
   'hooks', 'mcpServers',
@@ -50,9 +51,9 @@ export const inspectPlugin: typeof InspectPlugin = directory => {
   // Walk before opening even the manifest. Hidden input files follow the same
   // regular-file/no-symlink checks as visible package components.
   const files = listPackageFiles(root);
-  const manifest = readPluginManifest(root);
+  const manifest = readPluginManifest(root, nativeManifests);
   if (!manifest) throw new Error('Plugin source needs a plugin manifest');
-  const inventory = inventoryPackageSemantics({ dir: root, ...manifest }, files);
+  const inventory = inventoryPackageSemantics({ dir: root, ...manifest }, { files, allowMcpFileReference: true });
   const { components } = inventory;
   const hooks = new Set(components.hooks);
   const restrictions = new Set(components.permissionsPreprocessing);
@@ -96,8 +97,23 @@ export const inspectPlugin: typeof InspectPlugin = directory => {
       if (server) servers.set(name, server);
     }
   }
+  function addMcpFile(path: string) {
+    const contents = readJson(join(root, path));
+    if (!record(contents)) throw new Error(`Invalid MCP file: ${path}`);
+    // Agent Plugins §7.2.1 uses mcpServers. The official Claude marketplace
+    // also ships .mcp.json files with server names directly at the root.
+    if (Object.hasOwn(contents, 'mcpServers')) {
+      for (const key of Object.keys(contents)) {
+        if (key !== 'mcpServers' && key !== '$schema') unsupported.add(`${path}#${key}`);
+      }
+      addServers(contents.mcpServers, path);
+    } else {
+      const { $schema: _schema, ...declarations } = contents;
+      addServers(declarations, path);
+    }
+  }
   for (const file of ['.mcp.json', 'mcp.json']) {
-    if (files.includes(file)) addServers(specMcpServers(join(root, file)), file);
+    if (files.includes(file)) addMcpFile(file);
   }
   for (const path of inventory.manifestPaths) {
     const data = readJson(join(root, path))!;
@@ -109,7 +125,7 @@ export const inspectPlugin: typeof InspectPlugin = directory => {
       if (typeof data.mcpServers === 'string') {
         const pointer = data.mcpServers.replace(/^\.\//u, '');
         if (!files.includes(pointer)) throw new Error(`MCP target outside package inventory: ${path}`);
-        addServers(specMcpServers(join(root, pointer)), pointer);
+        addMcpFile(pointer);
       } else addServers(data.mcpServers, `${path}#mcpServers`);
     }
   }
@@ -123,6 +139,6 @@ export const capturePlugin: typeof CapturePlugin = directory => {
   const source = resolve(directory);
   if (!lstatSync(source).isDirectory()) throw new Error('Plugin source must be a local directory');
   const snapshot = freezeLocalSource(realpathSync(source));
-  if (!readPluginManifest(snapshot)) throw new Error('Plugin source needs a plugin manifest');
+  if (!readPluginManifest(snapshot, nativeManifests)) throw new Error('Plugin source needs a plugin manifest');
   return { directory: snapshot, revision: basename(snapshot) };
 };

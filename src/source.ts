@@ -456,9 +456,9 @@ function isPluginDir(dir: string): boolean {
  * Canonical manifests take precedence. `.claude-plugin/plugin.json` is a
  * supported source-only fallback; it is never rewritten into a source tree.
  */
-export function readPluginManifest(dir: string): PluginManifest | undefined {
+export function readPluginManifest(dir: string, additionalManifests: readonly string[] = []): PluginManifest | undefined {
   let selected: PluginManifest | undefined;
-  for (const path of manifestPaths(dir)) {
+  for (const path of [...manifestPaths(dir), ...additionalManifests.map(name => join(dir, name))]) {
     if (!existsSync(path)) continue;
     const current = parsePluginManifest(path);
     if (selected === undefined) {

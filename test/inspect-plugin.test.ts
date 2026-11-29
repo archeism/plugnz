@@ -82,3 +82,39 @@ test('accepts the conventional native skill root and surfaces skill behavior req
   });
   expect(inspectPlugin(dir).unsupported).toEqual(['skills/writer/SKILL.md#context']);
 });
+
+test('inspects the Anthropic marketplace Playwright plugin bare-map layout', () => {
+  // https://github.com/anthropics/claude-plugins-official/tree/0fbfda5a91f4adc311daca25acc99132f40f0b6e/external_plugins/playwright
+  const dir = temp();
+  writeFiles(dir, {
+    '.claude-plugin/plugin.json': '{"name":"playwright","description":"Browser automation","author":{"name":"Microsoft"}}',
+    '.mcp.json': '{"playwright":{"command":"npx","args":["@playwright/mcp@latest"]}}',
+  });
+  expect(inspectPlugin(dir).mcpServers).toEqual({playwright:{command:'npx',args:['@playwright/mcp@latest']}});
+});
+
+test('captures a standalone native Codex package with a file reference and reports its native requirements', () => {
+  const previous = process.env['OPEN_PLUGIN_HOME'];
+  process.env['OPEN_PLUGIN_HOME'] = temp();
+  try {
+    const source = temp();
+    writeFiles(source, {
+      '.codex-plugin/plugin.json': '{"name":"native","mcpServers":"./config/mcp.json","hooks":"./policy.json"}',
+      'policy.json':'{"hooks":{"PreToolUse":[]}}',
+      'config/mcp.json':'{"mcpServers":{"tool":{"command":"example"}}}',
+      'skills/guide/SKILL.md':'---\nname: guide\n---\nSee [check](checks/check.txt)',
+      'skills/guide/checks/check.txt':'needed companion',
+      'skills/guide/agents/openai.yaml':'policy:\n  allow_implicit_invocation: false\n',
+    });
+    const snapshot = capturePlugin(source);
+    const inspection = inspectPlugin(snapshot.directory);
+    expect(inspection.name).toBe('native');
+    expect(inspection.revision).toBe(snapshot.revision);
+    expect(inspection.mcpServers).toEqual({tool:{command:'example'}});
+    expect(inspection.hooks).toEqual(['policy.json']);
+    expect(inspection.restrictions).toEqual(['skills/guide/agents/openai.yaml#policy.allow_implicit_invocation']);
+    expect(inspection.unsupported).toEqual(['skills/guide/checks/check.txt']);
+  } finally {
+    if (previous === undefined) delete process.env['OPEN_PLUGIN_HOME']; else process.env['OPEN_PLUGIN_HOME'] = previous;
+  }
+});

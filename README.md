@@ -47,7 +47,10 @@ automatically publish the next patch after local verification.
 
 The `plugnz` package exports two synchronous ESM functions for Node 22+ and Bun.
 Pass a path to a single plugin directory containing a supported manifest. To
-bind a registration to reviewed bytes, capture the directory first.
+bind a registration to reviewed bytes, capture the directory first. Inspection
+accepts root and `.plugin` manifests as well as Claude, Codex, and ZCode plugin
+manifests. It recognizes both wrapped MCP server maps and the bare-map form
+used by the [official Claude marketplace Playwright plugin](https://github.com/anthropics/claude-plugins-official/tree/0fbfda5a91f4adc311daca25acc99132f40f0b6e/external_plugins/playwright).
 
 ```js
 import { capturePlugin, inspectPlugin } from 'plugnz';
