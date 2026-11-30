@@ -48,3 +48,20 @@ Run the compact public CLI and rollback regressions with
 The native profiles cover managed local installs and updates for the two exact
 versions above. The tests retain the independent capability checks for sibling
 manifests, handler dialects and other package components.
+
+## Retiring a legacy local plugin
+
+On Netcup, disposable homes were seeded with the released `oh-my-ai`
+0.1.54 archive through plugnz 0.0.38. The Codex seed used the retained 0.161.0
+binary. The Claude seed used a version-only 2.1.285 fixture for its managed
+writer. Readback and retirement used the real Codex 0.166.0 and Claude Code
+2.1.246 executables.
+
+For each host, the candidate `retire-source <scope-id> --target <host> --json`
+preview selected one managed `retire-orphan` without mutation. Apply retired
+the owned installation. Fresh Codex app-server `skills/list` loaded both
+legacy skills before retirement and neither afterward. The Claude native
+inventory listed the old plugin as enabled before retirement and had no
+enabled entry afterward. Both hosts preserved a previously written plugin data
+file. Codex also retained its separate HTTP MCP entry. The public CLI regression
+above exercises this operation after the source directory is removed.

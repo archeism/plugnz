@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseLifecycleReport } from '../src/lifecycle-report';
 import { withLifecycleCliHarness } from './lifecycle-cli-harness';
@@ -22,7 +22,7 @@ for (const [target, binary, version] of [
   ['codex', 'codex', 'codex-cli 0.166.0'],
   ['claude-code', 'claude', '2.1.246 (Claude Code)'],
 ] as const) {
-  test(`managed ${target} projects its own hook manifest through install and update`, async () => {
+  test(`managed ${target} projects its own hook manifest through install, update and source-free retirement`, async () => {
     await withLifecycleCliHarness(harness => {
       harness.fakeNative(binary, Array.from({ length: 20 }, () => ({ args: ['--version'], stdout: version + '\n' })));
       const source = harness.source('native-hooks', fixture);
@@ -47,8 +47,20 @@ for (const [target, binary, version] of [
       const repeat = harness.run(args);
       expect(repeat.exitCode).toBe(0);
       expect(parseLifecycleReport(JSON.parse(repeat.stdout)).summary.changed).toBe(false);
+
+      const scope = parseLifecycleReport(JSON.parse(installed.stdout)).outcomes[0]!.scope.id;
+      const data = join(harness.storePath(target), 'plugins/data/demo@local');
+      mkdirSync(data, { recursive: true });
+      writeFileSync(join(data, 'sentinel'), 'user data');
+      rmSync(source, { recursive: true });
+      const retireArgs = ['retire-source', scope, '--target', target, '--json'];
+      expect(harness.run([...retireArgs, '--dry-run']).exitCode).toBe(0);
+      const retired = harness.run(retireArgs);
+      expect(retired.exitCode).toBe(0);
+      expect(parseLifecycleReport(JSON.parse(retired.stdout)).outcomes[0]!.action).toBe('retire-orphan');
+      expect(readFileSync(join(data, 'sentinel'), 'utf8')).toBe('user data');
     });
-  });
+  }, 20_000);
 }
 
 test('Codex refuses foreign-only hooks, an unsupported own handler and conflicting canonical manifests', async () => {

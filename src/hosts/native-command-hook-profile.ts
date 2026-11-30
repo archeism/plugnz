@@ -2,7 +2,7 @@ import { createCapabilityEvidenceProfile, type CapabilityEvidenceProfile } from 
 import { PACKAGE_SEMANTICS, type PackageSemantic } from '../semantic-inventory';
 
 const supported = new Set<PackageSemantic>([
-  'ordinary-skills', 'mcp', 'hooks', 'resources', 'auto-update-control', 'readback', 'rollback', 'activation-reload',
+  'ordinary-skills', 'mcp', 'hooks', 'resources', 'retirement', 'retention-safety', 'auto-update-control', 'readback', 'rollback', 'activation-reload',
 ]);
 
 export function nativeCommandHookProfile(options: {
@@ -17,7 +17,7 @@ export function nativeCommandHookProfile(options: {
     detectedVersion: options.version,
     packageFormat: 'native-hooks',
     sourceTypes: ['local'],
-    operations: ['install', 'update'],
+    operations: ['install', 'update', 'retire'],
     route: 'managed',
     operationStatus: 'supported',
     semantics: Object.fromEntries(PACKAGE_SEMANTICS.map(key =>
