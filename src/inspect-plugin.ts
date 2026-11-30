@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { capturePlugin as CapturePlugin, inspectPlugin as InspectPlugin, StdioServerDeclaration } from './inspection.mjs';
 import { readJson } from './mcp';
@@ -7,7 +7,8 @@ import { inventoryPackageSemantics, listPackageFiles, openingFrontmatter, PERMIS
 import { fingerprintSourceTree } from './fingerprint';
 import { freezeLocalSource, readPluginManifest } from './source';
 
-const nativeManifests = ['.codex-plugin/plugin.json', '.zcode-plugin/plugin.json'];
+const metadataManifests = ['.cursor-plugin/plugin.json', '.omp-plugin/plugin.json'];
+const nativeManifests = ['.codex-plugin/plugin.json', '.zcode-plugin/plugin.json', ...metadataManifests];
 const descriptiveFields = new Set([
   '$schema', 'name', 'version', 'description', 'author', 'license', 'homepage', 'repository', 'keywords',
   'hooks', 'mcpServers',
@@ -22,6 +23,21 @@ const stdioFields = new Set(['type', 'command', 'args', 'env', 'enabled']);
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// Cursor and OMP also write metadata mirrors alongside the canonical package.
+// Only the descriptive fields we understand can be ignored on those mirrors.
+function isMetadataField(key: string, value: unknown): boolean {
+  if (key === 'skills') return typeof value === 'string' && /^(?:\.\/)?skills\/?$/u.test(value);
+  if (key === 'author') return typeof value === 'string' || (record(value) && typeof value.name === 'string' &&
+    Object.entries(value).every(([k,v]) => ['name','email','url'].includes(k) && typeof v === 'string'));
+  if (key === 'keywords') return Array.isArray(value) && value.every(item => typeof item === 'string');
+  return descriptiveFields.has(key) && key !== 'hooks' && key !== 'mcpServers' && typeof value === 'string';
+}
+
+function isControlFile(path: string): boolean {
+  return path.split('/').some(part => part.startsWith('.') || part === 'hooks' ||
+    /^(?:settings(?:\.local)?|hooks|mcp|plugin|plugnz\.(?:hooks|agents))\.json$/u.test(part));
 }
 
 function readStdio(value: unknown, label: string, unsupported: Set<string>): StdioServerDeclaration | undefined {
@@ -61,20 +77,17 @@ export const inspectPlugin: typeof InspectPlugin = directory => {
   for (const policy of [...inventory.invocationPolicies, ...inventory.componentInvocationPolicies]) {
     for (const decl of policy.declarations) if (!decl.allowed) restrictions.add(`${decl.path}#${decl.field}`);
   }
-  const skills = components.skills.map(path => {
-    const text = readFileSync(join(root, path), 'utf8');
-    const meta = openingFrontmatter(text, path) ?? {};
-    for (const key of PERMISSION_FIELDS) if (Object.hasOwn(meta, key)) restrictions.add(`${path}#${key}`);
-    for (const key of Object.keys(meta)) if (!skillFields.has(key)) unsupported.add(`${path}#${key}`);
-    if (/!`[\s\S]*?`/u.test(text)) restrictions.add(`${path}#preprocessing`);
-    return { name: path.slice('skills/'.length, -'/SKILL.md'.length), text };
-  });
-
   // Some native hosts look outside the canonical hooks/hooks.json. Preserve
   // these declarations as native-only even when their dialect is unknown.
   for (const path of files) {
     if (/^(?:\.[^/]+\/)?(?:hooks\/.*\.json|hooks\.json)$/u.test(path)) hooks.add(path);
-    if (/^\.[^/]+-plugin\/plugin\.json$/u.test(path) && !inventory.manifestPaths.includes(path)) unsupported.add(path);
+    if (metadataManifests.includes(path)) {
+      const data = readJson(join(root, path))!;
+      for (const [key, value] of Object.entries(data)) {
+        if (!isMetadataField(key, value)) unsupported.add(`${path}#${key}`);
+        if (key === 'hooks') hooks.add(`${path}#hooks`);
+      }
+    } else if (/^\.[^/]+-plugin\/plugin\.json$/u.test(path) && !inventory.manifestPaths.includes(path)) unsupported.add(path);
     if (/^\.(?:codex|opencode)\/config\.(?:json|toml)$/u.test(path)) restrictions.add(path);
     if (/^(?:\.[^/]+\/)?settings(?:\.local)?\.json$/u.test(path)) {
       restrictions.add(path);
@@ -97,7 +110,9 @@ export const inspectPlugin: typeof InspectPlugin = directory => {
       if (server) servers.set(name, server);
     }
   }
+  const mcpFiles = new Set<string>();
   function addMcpFile(path: string) {
+    mcpFiles.add(path);
     const contents = readJson(join(root, path));
     if (!record(contents)) throw new Error(`Invalid MCP file: ${path}`);
     // Agent Plugins §7.2.1 uses mcpServers. The official Claude marketplace
@@ -129,6 +144,34 @@ export const inspectPlugin: typeof InspectPlugin = directory => {
       } else addServers(data.mcpServers, `${path}#mcpServers`);
     }
   }
+  // Match each resource to its nearest skill, so nested skills own their
+  // files exactly once. The inventory already excludes hook documents and
+  // native policy sidecars. Keep other control files outside this read view.
+  const companions = new Map(components.skills.map(path => [dirname(path), [] as string[]]));
+  for (const path of components.resources) {
+    if (mcpFiles.has(path)) {
+      unsupported.delete(path); // Already represented by the local server declaration.
+      continue;
+    }
+    if (!path.startsWith('skills/') || isControlFile(path)) continue;
+    let owner = dirname(path);
+    while (owner !== 'skills' && !companions.has(owner)) owner = dirname(owner);
+    const entries = companions.get(owner);
+    if (entries) {
+      entries.push(path.slice(owner.length + 1));
+      unsupported.delete(path);
+    }
+  }
+  const skills = components.skills.map(path => {
+    const text = readFileSync(join(root, path), 'utf8');
+    const meta = openingFrontmatter(text, path) ?? {};
+    for (const key of PERMISSION_FIELDS) if (Object.hasOwn(meta, key)) restrictions.add(`${path}#${key}`);
+    for (const key of Object.keys(meta)) if (!skillFields.has(key)) unsupported.add(`${path}#${key}`);
+    if (/!`[\s\S]*?`/u.test(text)) restrictions.add(`${path}#preprocessing`);
+    const companionFiles = companions.get(dirname(path))!;
+    return { ...(companionFiles.length ? { files: companionFiles } : {}), name: path.slice('skills/'.length, -'/SKILL.md'.length), text };
+  });
+
   return {
     name: manifest.name, revision: fingerprintSourceTree(root), skills, mcpServers: Object.fromEntries(servers),
     hooks: [...hooks].sort(), restrictions: [...restrictions].sort(), unsupported: [...unsupported].sort(),

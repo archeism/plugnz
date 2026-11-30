@@ -67,6 +67,13 @@ Markdown and reports stdio MCP declarations with their authored arguments and
 environment. It never expands environment variables, runs a server or installs
 hooks. Keep server declarations local since their environment can include secrets.
 
+For skills with companion files, `skills[].files` lists their relative paths.
+Use the captured directory and revision to read a listed file on demand. File
+bodies stay out of inspection results. `SKILL.md` is already in `text`.
+Native settings, hook and MCP declarations, and unrelated package resources
+remain outside the companion list. Cursor and OMP metadata-only mirror
+manifests are recognized; their additional behaviors are reported.
+
 The returned `hooks`, `restrictions` and `unsupported` arrays identify source
 declarations that have no equivalent in the plain skill/stdio projection. A
 consumer must account for them before exposing the plugin to another harness.
