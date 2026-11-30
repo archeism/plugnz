@@ -686,6 +686,7 @@ export function listPackageFiles(root: string): string[] {
   const walk = (dir: string): void => {
     for (const entry of readdirSync(dir).sort()) {
       if (entry === '.git' || entry === 'node_modules' || entry === '.plgnz-install.json') continue;
+      if (/[\\\u0000-\u001f\u007f]/u.test(entry)) invalid('package semantic inventory refuses ambiguous path component');
       const path = join(dir, entry);
       const stat = lstatSync(path);
       if (stat.isSymbolicLink()) invalid(`package semantic inventory refuses symlink: ${portable(relative(root, path))}`);

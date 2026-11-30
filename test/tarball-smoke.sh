@@ -70,12 +70,14 @@ echo "== legacy bin alias =="
 env PATH="$STRICT" "$T/prefix/node_modules/.bin/plgnz" --version --json | grep -q '"name":"plugnz"'
 
 echo "== inspect the installed library on Node and Bun =="
+printf 'Reference.\n' > "$T/home/source/plugins/demo/skills/example/reference.md"
 cat >"$T/prefix/inspect.mjs" <<'JS'
 import assert from 'node:assert/strict';
 import { inspectPlugin, capturePlugin } from 'plugnz';
 const result = inspectPlugin(process.argv[2]);
 assert.equal(result.name, 'demo');
 assert.equal(result.skills[0].name, 'example');
+assert.deepEqual(result.skills[0].files, ['reference.md']);
 assert.match(result.skills[0].text, /Tarball smoke skill/);
 assert.deepEqual(result.mcpServers, {});
 assert.equal(capturePlugin(process.argv[2]).revision, result.revision);
@@ -87,6 +89,7 @@ import { capturePlugin, inspectPlugin, type PluginInspection } from 'plugnz';
 const snapshot = capturePlugin('plugin');
 const plugin: PluginInspection = inspectPlugin(snapshot.directory);
 const revision: string = plugin.revision;
+const paths: string[] = plugin.skills[0]?.files ?? [];
 TS
 node_modules/.bin/tsc --ignoreConfig --noEmit --module NodeNext --target es2022 --strict "$T/prefix/inspect.mts"
 echo "tarball-smoke: ALL GREEN (installed CLI and library verified)"

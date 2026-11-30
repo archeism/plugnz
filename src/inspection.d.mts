@@ -9,7 +9,12 @@ export interface PluginInspection {
   name: string;
   /** SHA-256 of package files, paths and executable bits, excluding Git metadata. */
   revision: string;
-  skills: Array<{ name: string; text: string }>;
+  skills: Array<{
+    name: string;
+    text: string;
+    /** Sorted paths of companion files relative to this skill. Read from the captured revision. */
+    files?: string[];
+  }>;
   mcpServers: Record<string, StdioServerDeclaration>;
   /** Source declarations that need a native hook runtime. */
   hooks: string[];

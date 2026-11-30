@@ -113,8 +113,55 @@ test('captures a standalone native Codex package with a file reference and repor
     expect(inspection.mcpServers).toEqual({tool:{command:'example'}});
     expect(inspection.hooks).toEqual(['policy.json']);
     expect(inspection.restrictions).toEqual(['skills/guide/agents/openai.yaml#policy.allow_implicit_invocation']);
-    expect(inspection.unsupported).toEqual(['skills/guide/checks/check.txt']);
+    expect(inspection.skills[0]?.files).toEqual(['checks/check.txt']);
+    expect(inspection.unsupported).toEqual([]);
   } finally {
     if (previous === undefined) delete process.env['OPEN_PLUGIN_HOME']; else process.env['OPEN_PLUGIN_HOME'] = previous;
   }
+});
+
+test('returns companion paths under the nearest owning skill without flattening or reading bodies into the result', () => {
+  const dir = plugin({
+    'skills/writer/SKILL.md': skill,
+    'skills/writer/a.md': 'private companion bytes',
+    'skills/writer/notes/b.md': 'other content',
+    'skills/writer/sub/SKILL.md': skill,
+    'skills/writer/sub/notes/b.md': 'nested content',
+    'skills/loose.md': 'orphan',
+    'skills/writer/settings.json': '{"permissions":{}}',
+    'skills/writer/.mcp.json': '{}',
+  });
+  const result = inspectPlugin(dir);
+  expect(result.skills[0]?.files).toEqual(['a.md','notes/b.md']);
+  expect(result.skills[1]?.files).toEqual(['notes/b.md']);
+  expect(result.unsupported).toEqual(['skills/loose.md','skills/writer/.mcp.json','skills/writer/settings.json']);
+  expect(JSON.stringify(result).includes('private companion bytes')).toBe(false);
+});
+
+test('recognizes metadata-only Cursor and OMP mirrors but retains unknown fields and hooks', () => {
+  const dir = plugin({
+    '.cursor-plugin/plugin.json':'{"name":"demo","author":{"name":"Author"},"skills":"./skills/"}',
+    '.omp-plugin/plugin.json':'{"name":"demo","description":"Info","keywords":["ui"]}',
+  });
+  expect(inspectPlugin(dir).unsupported).toEqual([]);
+  writeFileSync(join(dir,'.omp-plugin/plugin.json'),'{"name":"demo","permissions":{"disable":true},"hooks":{},"author":{"custom":1}}');
+  const guarded = inspectPlugin(dir);
+  expect(guarded.hooks).toEqual(['.omp-plugin/plugin.json#hooks']);
+  expect(guarded.unsupported).toEqual(['.omp-plugin/plugin.json#author','.omp-plugin/plugin.json#hooks','.omp-plugin/plugin.json#permissions']);
+  writeFileSync(join(dir,'.cursor-plugin/plugin.json'),'{"name":"foreign"}');
+  expect(() => inspectPlugin(dir)).toThrow('Conflicting plugin manifest identity');
+});
+
+test('keeps pointed server files private and rejects ambiguous paths and linked companion files', () => {
+  const dir = plugin({
+    '.codex-plugin/plugin.json':'{"name":"demo","mcpServers":"./skills/writer/config.json"}',
+    'skills/writer/config.json':'{"local":{"command":"node","env":{"VAR":"private"}}}',
+  });
+  expect(inspectPlugin(dir).skills[0]?.files).toBeUndefined();
+  const link = join(dir,'skills/writer/link');
+  symlinkSync(temp(),link);
+  expect(() => inspectPlugin(dir)).toThrow('symlink');
+  rmSync(link);
+  writeFileSync(join(dir,'skills/writer/mixed\\path.md'),'ambiguous');
+  expect(() => inspectPlugin(dir)).toThrow('ambiguous path');
 });
