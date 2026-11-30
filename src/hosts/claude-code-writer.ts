@@ -1,3 +1,4 @@
+import { nativeCommandHookProfile } from './native-command-hook-profile';
 import { yamlParse } from '../yaml';
 import { hookAdapter as portableHookAdapter } from './claude-code-hooks';
 import { portableHookProfile } from '../portable-hook-policy';
@@ -887,6 +888,11 @@ function claudeCodeLifecycleDefinition(contracts: readonly ClaudeNativeRemoteUpd
     evidenceProfiles: [
       ...claudeEvidenceProfiles(detectedVersion, contracts),
       ...(['2.1.285', '2.1.296'].includes(detectedVersion ?? '') ? [claudePortableAgentProfile(detectedVersion!)] : []),
+      nativeCommandHookProfile({
+        host: 'claude-code', version: '2.1.246', manifest: '.claude-plugin/plugin.json',
+        siblings: ['.codex-plugin/plugin.json', '.zcode-plugin/plugin.json'],
+        events: ['UserPromptSubmit', 'PostToolUse', 'PreToolUse', 'SessionStart'],
+      }),
       claudeReflectionHookProfile(),
       ...(detectedVersion === '2.1.285' ? [claudeAdvisorCandidateHookProfile()] : []),
     ],
@@ -1763,15 +1769,13 @@ function mutateInstall(handle: DurableLifecycleOperation, stagingRoot: string): 
     isGit: handle.sourceType === 'git',
     plugins: [],
   };
-  try {
-    if (nativeCatalog === null) installLifecycleCatalog(handle.nativeId, handle.scopeId, stagingRoot);
-    writeRegistry(registryFile, registryWithEntry(readRegistry(registryFile), handle.nativeId, installPath, slotVersion(handle.packageVersion, handle.sourceRevision), source));
-    writeSettings(settingsFile, settingsWithEnabled(readSettings(settingsFile), handle.nativeId, true));
-    disableMarketplaceAutoUpdate(handle.nativeId);
-  } catch (error) {
-    rmSync(installPath, { recursive: true, force: true });
-    throw error;
-  }
+  // The lifecycle rollback owns the new slot together with the registry and
+  // catalog. Removing the slot here made a recoverable write failure look
+  // like an external deletion to the rollback verifier.
+  if (nativeCatalog === null) installLifecycleCatalog(handle.nativeId, handle.scopeId, stagingRoot);
+  writeRegistry(registryFile, registryWithEntry(readRegistry(registryFile), handle.nativeId, installPath, slotVersion(handle.packageVersion, handle.sourceRevision), source));
+  writeSettings(settingsFile, settingsWithEnabled(readSettings(settingsFile), handle.nativeId, true));
+  disableMarketplaceAutoUpdate(handle.nativeId);
   return {
     receiptId: `claude-apply-${handle.operationId}`,
     changed: before !== handle.projectedFingerprint || beforeCatalog !== lifecycleSelectedMutationState(handle.nativeId),

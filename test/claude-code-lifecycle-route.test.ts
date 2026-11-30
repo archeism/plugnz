@@ -395,6 +395,37 @@ describe('claude-code lifecycle route', () => {
     });
   });
 
+  test('a failed registry write after staging an update leaves the slot available for verified rollback', async () => {
+    await withClaude(async root => {
+      const previous = seedInstall(root, locator, '1.0.0');
+      const original = fingerprintTree(previous);
+      const host = createClaudeCodeLifecycleHost();
+      const { prepared } = await plan(host, updateSnapshot(root, 'registry-failure', '1.1.0', '4'.repeat(40)), 'update');
+      const registry = join(root, 'plugins/installed_plugins.json');
+      const registryBefore = readFileSync(registry, 'utf8');
+      const now = Date.now;
+      const timestamp = now();
+      const blockedWrite = registry + '.plgnz-' + timestamp;
+      mkdirSync(blockedWrite);
+      let error: unknown;
+      try {
+        Date.now = () => timestamp;
+        await host.apply(prepared);
+      } catch (caught) {
+        error = caught;
+      } finally {
+        Date.now = now;
+        rmSync(blockedWrite, { recursive: true });
+      }
+      expect(String(error)).toContain(blockedWrite);
+      await host.rollback(prepared.handle);
+      host.verifyRollback(prepared.handle, await host.readback(prepared.handle));
+      expect(existsSync(join(root, 'plugins/cache/market/demo/1.1.0'))).toBe(false);
+      expect(fingerprintTree(previous)).toBe(original);
+      expect(readFileSync(registry, 'utf8')).toBe(registryBefore);
+    });
+  });
+
   test('update rollback fails when the new cache slot is already gone', async () => {
     await withClaude(async (root) => {
       seedInstall(root, locator, '1.0.0');

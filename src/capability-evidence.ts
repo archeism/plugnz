@@ -25,6 +25,8 @@ export interface HookCapabilityEvidence {
   supportedEffects?: Readonly<Record<string, Readonly<HookEffects>>>;
   /** Native manifest selection order; generic inventory does not assign this precedence. */
   manifestPrecedence: readonly string[];
+  /** Dedicated manifests read by other native loaders in a multi-harness bundle. */
+  siblingManifests?: readonly string[];
   supportedForms: readonly HookDeclarationForm[];
   supportedEvents: readonly string[];
   supportedHandlerTypes: readonly string[];
@@ -416,16 +418,20 @@ function unsupportedHookDeclaration(
   if (policy === null) return unverifiedHookProblem('target profile has no evidence for authored hook declaration dialects');
   if (inventory.hookDeclarations.length === 0) return unverifiedHookProblem('authored hook components have no validated declarations');
   const selectedManifest = policy.manifestPrecedence.find((path) => inventory.manifestPaths.includes(path));
+  const hasSelectedHooks = inventory.hookDeclarations.some(declaration => declaration.manifestPath === selectedManifest);
+  const siblings = hasSelectedHooks ? policy.siblingManifests : undefined;
+  const declarations = inventory.hookDeclarations.filter(({ manifestPath }) =>
+    manifestPath === null || manifestPath === selectedManifest || !siblings?.includes(manifestPath));
   const supportedSources = new Set<string>();
-  const problems = inventory.hookDeclarations.map((declaration) => {
+  const problems = declarations.map((declaration) => {
     const problem = hookDeclarationProblem(declaration, selectedManifest, policy);
     if (problem === null) supportedSources.add(declaration.source);
     return problem;
   });
-  const unsupported = inventory.hookDeclarations.find((declaration, index) =>
+  const unsupported = declarations.find((declaration, index) =>
     problems[index] !== null && !supportedSources.has(declaration.source));
   if (unsupported === undefined) return null;
-  const problem = problems[inventory.hookDeclarations.indexOf(unsupported)];
+  const problem = problems[declarations.indexOf(unsupported)];
   return {
     status: problem?.status ?? 'unverified',
     diagnostic: `target hook profile cannot prove '${unsupported.source}' (${unsupported.form}): ${problem?.diagnostic ?? 'unknown incompatibility'}`,
@@ -499,6 +505,7 @@ function normalizeHookPolicy(input: HookCapabilityEvidence | null): HookCapabili
   return Object.freeze({
     ...(supportedEffects === undefined ? {} : { supportedEffects }),
     manifestPrecedence: Object.freeze(manifestPrecedence),
+    ...(input.siblingManifests ? { siblingManifests: Object.freeze(uniqueStrings(input.siblingManifests, 'sibling manifest').sort()) } : {}),
     supportedForms: Object.freeze(supportedForms),
     supportedEvents: Object.freeze(supportedEvents),
     supportedHandlerTypes: Object.freeze(supportedHandlerTypes),

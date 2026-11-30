@@ -1,3 +1,4 @@
+import { nativeCommandHookProfile } from './native-command-hook-profile';
 import { hookAdapter as portableHookAdapter } from './codex-hooks';
 import { portableHookProfile } from '../portable-hook-policy';
 import { compilePortableHooksInStage, preflightPortableHooks } from '../hook-install';
@@ -12,6 +13,7 @@ import { compilePortableHooksInStage, preflightPortableHooks } from '../hook-ins
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { isDeepStrictEqual } from 'node:util';
 import { parse as parseToml } from 'smol-toml';
 import { createCapabilityEvidenceProfile, type CapabilityEvidenceProfile, type CapabilityStatus } from '../capability-evidence';
 import { projectPluginForCodex } from '../conversion';
@@ -432,6 +434,28 @@ function ensureNativeManifest(stage: string, fallbackName: string, fallbackVersi
   }));
 }
 
+// Codex 0.166.0 selects the root Agent Plugins format before the native
+// manifest. Preserve descriptive metadata at the canonical alternate path
+// so the native loader reads the qualified hooks, skills and MCP together.
+function selectNativeHookManifest(stage: string): void {
+  const root = join(stage, 'plugin.json');
+  if (!existsSync(root)) return;
+  const manifest = JSON.parse(readFileSync(root, 'utf8')) as Record<string, unknown>;
+  const metadata = ['$schema', 'name', 'version', 'description', 'author', 'homepage', 'repository', 'license', 'keywords'];
+  const unsupported = Object.keys(manifest).find(key => !metadata.includes(key));
+  if (unsupported) throw new Error(`Codex native hooks cannot project root plugin.json field '${unsupported}'`);
+  const alternate = join(stage, '.plugin', 'plugin.json');
+  if (existsSync(alternate)) {
+    if (!isDeepStrictEqual(JSON.parse(readFileSync(alternate, 'utf8')), manifest)) {
+      throw new Error('Conflicting root and alternate Agent Plugins manifests');
+    }
+    rmSync(root);
+  } else {
+    mkdirSync(dirname(alternate), { recursive: true });
+    renameSync(root, alternate);
+  }
+}
+
 function mcpDeclarationIdentity(value: unknown): string {
   if (Array.isArray(value)) return JSON.stringify(value.map(mcpDeclarationIdentity));
   if (value !== null && typeof value === 'object') return JSON.stringify(Object.entries(value)
@@ -595,7 +619,14 @@ const UPDATE_SEMANTICS = ['ordinary-skills', 'resources', 'auto-update-control',
 const MANAGED_SEMANTICS = [...UPDATE_SEMANTICS, 'retirement', 'retention-safety', 'model-invocation-control', 'commands', 'mcp', 'agents'] as const satisfies readonly PackageSemantic[];
 const OH_MY_AI_INSTALL_SEMANTICS = ['ordinary-skills', 'mcp', 'resources', 'auto-update-control', 'readback', 'rollback', 'activation-reload'] as const satisfies readonly PackageSemantic[];
 
+const codexNativeCommandHooks = nativeCommandHookProfile({
+  host: 'codex', version: '0.166.0', manifest: '.codex-plugin/plugin.json',
+  siblings: ['.claude-plugin/plugin.json', '.zcode-plugin/plugin.json'],
+  events: ['UserPromptSubmit', 'PostToolUse', 'PreToolUse'],
+});
+
 export const codexEvidenceProfiles: readonly CapabilityEvidenceProfile[] = [
+  codexNativeCommandHooks,
   portableHookProfile(portableHookAdapter, 'managed', ['install', 'update', 'retire']),
   codexRouteProfile(CODEX_NATIVE_ROUTE_VERSION, 'native', ['update'], UPDATE_SEMANTICS, ['docs/research/native-plugin-update-capabilities-2026-10-09.md', 'docs/evidence/codex-native-released-20261011.md']),
   ...CODEX_MANAGED_ROUTE_VERSIONS.map(version => codexRouteProfile(version, 'managed', ['install', 'update', 'retire'], version === '0.161.0' ? [...OH_MY_AI_INSTALL_SEMANTICS, 'retirement', 'retention-safety', 'commands', 'model-invocation-control', 'agents'] : MANAGED_SEMANTICS, [
@@ -707,10 +738,12 @@ function stageCodexActivation(request: Parameters<LifecycleHostDefinition['stage
   assertManagedPath(codexHome(), stagingRoot);
   rmSync(stagingRoot, { recursive: true, force: true });
   mkdirSync(stagingRoot, { recursive: true });
-  projectPluginForCodex(request.snapshot.packageRoot, stagingRoot);
+  const hooks = request.selection.evidenceId === codexNativeCommandHooks.evidenceId ? 'use-native-codex' : undefined;
+  projectPluginForCodex(request.snapshot.packageRoot, stagingRoot, hooks);
   const version = pluginVersion(stagingRoot);
   if (!validVersionSegment(version)) throw new Error(`unsafe Codex plugin version: ${version}`);
   ensureNativeManifest(stagingRoot, request.snapshot.packageName, version);
+  if (hooks) selectNativeHookManifest(stagingRoot);
   compilePortableHooksInStage(portableHookAdapter, stagingRoot, { retainCanonicalIdentity: true });
   validateStage(stagingRoot);
   const source = request.snapshot.nativeGit?.locator ?? `scope:${request.snapshot.scopeId}`;

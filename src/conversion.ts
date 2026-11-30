@@ -48,7 +48,7 @@ const UNSUPPORTED_CLAUDE_COMPONENTS = new Set(['agents', 'hooks', 'mcpServers', 
  * projections for its prompt commands. The source is checked before copying so
  * neither symlinks nor paths outside the source can enter the output.
  */
-export function projectPluginForCodex(sourceDir: string, destinationDir: string): void {
+export function projectPluginForCodex(sourceDir: string, destinationDir: string, hooks?: 'use-native-codex'): void {
   const source = resolve(sourceDir);
   const destination = resolve(destinationDir);
   if (!existsSync(source) || !statSync(source).isDirectory()) throw new Error(`plugin source is not a directory: ${source}`);
@@ -61,7 +61,7 @@ export function projectPluginForCodex(sourceDir: string, destinationDir: string)
   try {
     cpSync(source, stage, { recursive: true });
     const commands = discoverCommands(source);
-    validateClaudeNativeSemantics(source, commands);
+    validateClaudeNativeSemantics(source, commands, hooks);
     const namespace = readPackageName(source);
     const nativeAgents = projectCodexAgents(source, stage, namespace);
     for (const command of commands) { if (command.userInvocable === false) throw new Error(`user-invocable: false is unsupported by Codex: ${command.source}`); writeCommandSkill(stage, command, namespace, new Set(commands.map(item => item.name)), nativeAgents); }
@@ -283,12 +283,13 @@ function projectHermesSkills(stage: string): HermesSkill[] {
   return result;
 }
 
-function validateClaudeNativeSemantics(source: string, commands: Command[]): void {
+function validateClaudeNativeSemantics(source: string, commands: Command[], hooks?: 'use-native-codex'): void {
   const file = join(source, '.claude-plugin', 'plugin.json');
   if (!existsSync(file)) return;
   const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
   if (!isRecord(parsed)) throw new Error(`Claude native plugin manifest must be an object: ${file}`);
   for (const field of UNSUPPORTED_CLAUDE_COMPONENTS) {
+    if (field === 'hooks' && hooks === 'use-native-codex') continue;
     if (parsed[field] !== undefined) throw new Error(`Claude native ${field} semantics are unsupported for Codex conversion: ${file}`);
   }
   if (parsed['skills'] !== undefined && parsed['skills'] !== './skills' && parsed['skills'] !== './skills/') {
