@@ -1,6 +1,6 @@
 import { nativeCommandHookProfile } from './native-command-hook-profile';
 import { hookAdapter as portableHookAdapter } from './codex-hooks';
-import { portableHookProfile } from '../portable-hook-policy';
+import { localPortableToolHookProfile, portableHookProfile } from '../portable-hook-policy';
 import { compilePortableHooksInStage, preflightPortableHooks } from '../hook-install';
 /**
  * codex host writer — add/pin/remove for the store documented in
@@ -627,6 +627,7 @@ const codexNativeCommandHooks = nativeCommandHookProfile({
 
 export const codexEvidenceProfiles: readonly CapabilityEvidenceProfile[] = [
   codexNativeCommandHooks,
+  localPortableToolHookProfile(portableHookAdapter, '0.166.0'),
   portableHookProfile(portableHookAdapter, 'managed', ['install', 'update', 'retire']),
   codexRouteProfile(CODEX_NATIVE_ROUTE_VERSION, 'native', ['update'], UPDATE_SEMANTICS, ['docs/research/native-plugin-update-capabilities-2026-10-09.md', 'docs/evidence/codex-native-released-20261011.md']),
   ...CODEX_MANAGED_ROUTE_VERSIONS.map(version => codexRouteProfile(version, 'managed', ['install', 'update', 'retire'], version === '0.161.0' ? [...OH_MY_AI_INSTALL_SEMANTICS, 'retirement', 'retention-safety', 'commands', 'model-invocation-control', 'agents'] : MANAGED_SEMANTICS, [

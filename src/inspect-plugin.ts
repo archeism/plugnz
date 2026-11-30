@@ -2,6 +2,9 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { capturePlugin as CapturePlugin, inspectPlugin as InspectPlugin, StdioServerDeclaration } from './inspection.mjs';
+import { readHookConfig } from './hooks';
+export { commandHookEvent, commandHookResult } from './command-hook-protocol';
+export { runHooks } from './hooks';
 import { readJson } from './mcp';
 import { inventoryPackageSemantics, listPackageFiles, openingFrontmatter, PERMISSION_FIELDS } from './semantic-inventory';
 import { fingerprintSourceTree } from './fingerprint';
@@ -71,6 +74,7 @@ export const inspectPlugin: typeof InspectPlugin = directory => {
   if (!manifest) throw new Error('Plugin source needs a plugin manifest');
   const inventory = inventoryPackageSemantics({ dir: root, ...manifest }, { files, allowMcpFileReference: true });
   const { components } = inventory;
+  const portableHooks = readHookConfig(root);
   const hooks = new Set(components.hooks);
   const restrictions = new Set(components.permissionsPreprocessing);
   const unsupported = new Set([...components.commands, ...components.agents, ...components.resources]);
@@ -162,6 +166,13 @@ export const inspectPlugin: typeof InspectPlugin = directory => {
       unsupported.delete(path);
     }
   }
+  // An executable explicitly named by a portable handler belongs to that declaration.
+  for (const handlers of Object.values(portableHooks?.hooks ?? {})) {
+    for (const handler of handlers) for (const arg of handler.command) {
+      const prefix = '${PLUGIN_ROOT}/hooks/';
+      if (arg.startsWith(prefix)) unsupported.delete('hooks/' + arg.slice(prefix.length));
+    }
+  }
   const skills = components.skills.map(path => {
     const text = readFileSync(join(root, path), 'utf8');
     const meta = openingFrontmatter(text, path) ?? {};
@@ -174,6 +185,7 @@ export const inspectPlugin: typeof InspectPlugin = directory => {
 
   return {
     name: manifest.name, revision: fingerprintSourceTree(root), skills, mcpServers: Object.fromEntries(servers),
+    ...(portableHooks ? { portableHooks } : {}),
     hooks: [...hooks].sort(), restrictions: [...restrictions].sort(), unsupported: [...unsupported].sort(),
   };
 };

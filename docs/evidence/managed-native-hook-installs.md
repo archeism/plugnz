@@ -48,3 +48,16 @@ Run the compact public CLI and rollback regressions with
 The native profiles cover managed local installs and updates for the two exact
 versions above. The tests retain the independent capability checks for sibling
 manifests, handler dialects and other package components.
+
+## Shared SDK qualification
+
+A local mixed plugin containing a skill, a stdio MCP declaration and portable
+`prompt.submit`, `tool.before` and `tool.after` handlers installed through managed
+sync on Codex 0.166.0 and Claude Code 2.1.246. Both upgraded the fixture from
+1.0.0 to 1.0.1 and reported an unchanged result on repeated sync.
+Codex app-server listed three enabled, untrusted command hooks and the skill.
+Claude's native component inventory listed the skill, server and four events,
+including its post-tool failure event. These exact local install/update profiles
+admit the three portable events. The native wrappers and SDK contract are
+exercised by `bun test test/shared-hook-sdk.test.ts`. This coverage distinguishes
+native registration and wrapper execution from a model-driven permission turn.

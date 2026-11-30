@@ -2,16 +2,18 @@ import { spawn } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 
-export const HOOK_EVENTS = ['session.start', 'turn.stop', 'tool.before', 'tool.after'] as const;
-export type HookEvent = typeof HOOK_EVENTS[number];
+import type { HookEvent, HookEffects, HookHandler, HookConfig, HookInput, HookResult, HookRunOptions } from './hook-api.mjs';
+export type { HookEvent, HookEffects, HookHandler, HookConfig, HookInput, HookResult, HookRunOptions } from './hook-api.mjs';
+
+export { commandHookResult } from './command-hook-protocol';
+export const HOOK_EVENTS = ['session.start', 'turn.stop', 'tool.before', 'tool.after', 'prompt.submit'] as const;
 export const HOOK_CONFIG_FILE = 'plugnz.hooks.json';
 export const DEFAULT_HOOK_TIMEOUT_MS = 10_000;
 export const MAX_HOOK_TIMEOUT_MS = 60_000;
 export const MAX_HOOK_OUTPUT_BYTES = 1_048_576;
 
 /** Capabilities this handler may use; absence means no effect in config v2. */
-export interface HookEffects { context?: boolean; continue?: boolean }
-export const HOOK_EFFECTS = ['context', 'continue'] as const;
+export const HOOK_EFFECTS = ['context', 'continue', 'deny'] as const;
 
 /** Shared comparison used by package admission and explicit compilation. */
 export function hookEffectGap(required: HookEffects | undefined, supported: HookEffects | undefined): {
@@ -24,31 +26,8 @@ export function hookEffectGap(required: HookEffects | undefined, supported: Hook
   return null;
 }
 
-export interface HookHandler {
-  command: string[];
-  tools?: string[];
-  timeoutMs?: number;
-  requires?: HookEffects;
-}
-export interface HookConfig {
-  version: 1 | 2;
-  hooks: Partial<Record<HookEvent, HookHandler[]>>;
-}
-export interface HookInput {
-  version: 1;
-  event: HookEvent;
-  harness: string;
-  sessionId?: string;
-  cwd: string;
-  reason?: string;
-  tool?: { name: string; id?: string; input?: unknown; output?: unknown; isError?: boolean };
-  stop?: { active: boolean };
-}
-export interface HookResult {
-  context?: string;
-  continue?: boolean;
-}
-export type HookCapabilities = Record<HookEvent, { nativeEvent: string; context: boolean; continue: boolean; delivery?: string }>;
+type HookCapability = HookEffects & { nativeEvent: string; context: boolean; continue: boolean; delivery?: string };
+export type HookCapabilities = Record<Exclude<HookEvent, 'prompt.submit'>, HookCapability> & { 'prompt.submit'?: HookCapability };
 export interface HookAdapter {
   id: string;
   baselineVersion: string;
@@ -102,6 +81,7 @@ export function validateHookConfig(value: unknown): HookConfig {
           if (effects[effect] !== undefined && typeof effects[effect] !== 'boolean') throw new Error(label + '.requires.' + effect + ' must be boolean');
         }
         requires = { ...effects } as HookEffects;
+        if (requires.deny && event !== 'tool.before' && event !== 'prompt.submit') throw new Error(label + ': deny requires a pre-tool or prompt event');
         if (requires.continue === true && event !== 'turn.stop') throw new Error(label + ': continue is only available at turn.stop');
         if (event === 'turn.stop' && (requires.context === true) !== (requires.continue === true)) {
           throw new Error(label + ': turn.stop requires context:true and continue:true together');
@@ -145,7 +125,7 @@ export function readHookConfig(pluginRoot: string): HookConfig | undefined {
 
 export function validateHookInput(value: unknown): HookInput {
   const input = record(value, 'Hook input');
-  keys(input, ['version', 'event', 'harness', 'sessionId', 'cwd', 'reason', 'tool', 'stop'], 'Hook input');
+  keys(input, ['version', 'event', 'harness', 'sessionId', 'cwd', 'reason', 'tool', 'stop', 'prompt'], 'Hook input');
   if (input['version'] !== 1) throw new Error('Hook input version must be 1');
   const event = input['event'];
   if (!isHookEvent(event)) throw new Error('Hook input event is unsupported');
@@ -153,6 +133,7 @@ export function validateHookInput(value: unknown): HookInput {
   const cwd = text(input['cwd'], 'Hook input cwd');
   if (!isAbsolute(cwd)) throw new Error('Hook input cwd must be absolute');
   const sessionId = optionalText(input['sessionId'], 'Hook input sessionId');
+  if (event === 'prompt.submit' && typeof input['prompt'] !== 'string') throw new Error('prompt.submit requires prompt text');
   const reason = optionalText(input['reason'], 'Hook input reason');
   let tool: HookInput['tool'];
   if (input['tool'] !== undefined) {
@@ -178,7 +159,7 @@ export function validateHookInput(value: unknown): HookInput {
   }
   if (event === 'turn.stop' && stop === undefined) throw new Error('turn.stop requires stop.active');
   return {
-    version: 1, event, harness, cwd,
+    version: 1, event, harness, cwd, ...(event === 'prompt.submit' ? { prompt: input['prompt'] as string } : {}),
     ...(sessionId === undefined ? {} : { sessionId }), ...(reason === undefined ? {} : { reason }),
     ...(tool === undefined ? {} : { tool }), ...(stop === undefined ? {} : { stop }),
   };
@@ -187,9 +168,14 @@ export function validateHookInput(value: unknown): HookInput {
 /** Stop has no passive context slot across all targets: context means an explicit continuation. */
 export function validateHookResult(value: unknown, input: HookInput): HookResult {
   const result = record(value, 'Hook result');
-  keys(result, ['context', 'continue'], 'Hook result');
+  const canDeny = input.event === 'tool.before' || input.event === 'prompt.submit';
+  keys(result, canDeny ? ['context', 'continue', 'deny'] : ['context', 'continue'], 'Hook result');
   if (result['context'] !== undefined && typeof result['context'] !== 'string') throw new Error('Hook result context must be a string');
   if (result['continue'] !== undefined && typeof result['continue'] !== 'boolean') throw new Error('Hook result continue must be boolean');
+  if (result['deny'] !== undefined) {
+    if (Object.keys(result).length !== 1) throw new Error('A denial must be the only hook result');
+    return { deny: text(result['deny'], 'Hook denial reason') };
+  }
   const context = result['context'] as string | undefined;
   const shouldContinue = result['continue'] as boolean | undefined;
   const hasContext = context !== undefined && context.trim().length > 0;
@@ -205,7 +191,7 @@ export function validateHookResult(value: unknown, input: HookInput): HookResult
 }
 
 /** Commands are argv, never shell code. Every matching handler runs in declaration order. */
-export async function runHooks(configValue: unknown, inputValue: unknown, pluginRoot: string): Promise<HookResult> {
+export async function runHooks(configValue: unknown, inputValue: unknown, pluginRoot: string, options: HookRunOptions = {}): Promise<HookResult> {
   const config = validateHookConfig(configValue);
   const input = validateHookInput(inputValue);
   const root = resolve(text(pluginRoot, 'Plugin root'));
@@ -217,13 +203,18 @@ export async function runHooks(configValue: unknown, inputValue: unknown, plugin
     if (handler.tools !== undefined && !handler.tools.includes(input.tool?.name ?? '')) continue;
     const label = input.event + '[' + index + ']';
     try {
-      const stdout = await executeHandler(handler, input, root);
+      if (options.signal?.aborted) throw new Error('Hook dispatch cancelled');
+      const stdout = await executeHandler(handler, input, root, options);
       let raw: unknown = {};
       if (stdout.trim()) {
         try { raw = JSON.parse(stdout); }
         catch { throw new Error('stdout must contain one JSON result object'); }
       }
       const result = validateHookResult(raw, input);
+      if (result.deny !== undefined) {
+        if (config.version !== 2 || !handler.requires?.deny) throw new Error('undeclared denial effect; declare requires.deny:true');
+        return result;
+      }
       if (config.version === 2) {
         if (result.context !== undefined && handler.requires?.context !== true) throw new Error('undeclared context effect; declare requires.context:true');
         if (result.continue === true && handler.requires?.continue !== true) throw new Error('undeclared continuation effect; declare requires.continue:true');
@@ -247,14 +238,14 @@ function decode(chunks: Uint8Array[]): string {
   return new TextDecoder().decode(result);
 }
 
-function executeHandler(handler: HookHandler, input: HookInput, pluginRoot: string): Promise<string> {
+function executeHandler(handler: HookHandler, input: HookInput, pluginRoot: string, options: HookRunOptions): Promise<string> {
   const token = '$' + '{PLUGIN_ROOT}';
   const argv = handler.command.map(argument => argument.replaceAll(token, pluginRoot));
   const serialized = JSON.stringify(input) + '\n';
   const timeoutMs = handler.timeoutMs ?? DEFAULT_HOOK_TIMEOUT_MS;
   return new Promise((resolveResult, reject) => {
     const child = spawn(argv[0]!, argv.slice(1), {
-      cwd: input.cwd, env: process.env, shell: false,
+      cwd: input.cwd, env: options.env ?? process.env, shell: false,
       detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'],
     });
     const stdout: Uint8Array[] = [];
@@ -272,12 +263,17 @@ function executeHandler(handler: HookHandler, input: HookInput, pluginRoot: stri
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      options.signal?.removeEventListener('abort', cancel);
       if (error !== undefined) {
         child.stdin.destroy();
         child.stdout.destroy();
         child.stderr.destroy();
         reject(error);
       } else resolveResult(decode(stdout));
+    };
+    const cancel = (): void => {
+      kill();
+      finish(new Error('Hook dispatch cancelled'));
     };
     const collect = (chunks: Uint8Array[]) => (chunk: Uint8Array): void => {
       if (settled) return;
@@ -302,6 +298,8 @@ function executeHandler(handler: HookHandler, input: HookInput, pluginRoot: stri
       kill();
       finish(new Error('handler timed out after ' + timeoutMs + 'ms'));
     }, timeoutMs);
-    child.stdin.end(serialized);
+    options.signal?.addEventListener('abort', cancel);
+    if (options.signal?.aborted) cancel();
+    else child.stdin.end(serialized);
   });
 }

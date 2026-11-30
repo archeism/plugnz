@@ -1,7 +1,7 @@
 import { nativeCommandHookProfile } from './native-command-hook-profile';
 import { yamlParse } from '../yaml';
 import { hookAdapter as portableHookAdapter } from './claude-code-hooks';
-import { portableHookProfile } from '../portable-hook-policy';
+import { localPortableToolHookProfile, portableHookProfile } from '../portable-hook-policy';
 import { compilePortableHooksInStage, preflightPortableHooks } from '../hook-install';
 import { planPortableAgents, renderPortableAgentMarkdown, PORTABLE_AGENTS_FILE } from '../portable-agents';
 /** Claude Code's native cache/registry writer. Kept separate from the read-only reader. */
@@ -894,6 +894,7 @@ function claudeCodeLifecycleDefinition(contracts: readonly ClaudeNativeRemoteUpd
         events: ['UserPromptSubmit', 'PostToolUse', 'PreToolUse', 'SessionStart'],
       }),
       claudeReflectionHookProfile(),
+      localPortableToolHookProfile(portableHookAdapter, '2.1.246'),
       ...(detectedVersion === '2.1.285' ? [claudeAdvisorCandidateHookProfile()] : []),
     ],
     probeVersion: async () => version,

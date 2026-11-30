@@ -57,14 +57,51 @@ Use `tools: ["Read", "read"]` on a tool handler to select exact native tool name
 
 The default command timeout is 10 seconds. `timeoutMs` accepts 1–60,000 milliseconds. Combined stdout and stderr are bounded to 1 MiB per handler. Matching handlers run in declaration order and their context is joined with blank lines. The POSIX runtime terminates a timed-out handler’s process group.
 
+## Use the same hooks from an application
+
+`inspectPlugin(directory).portableHooks` contains the validated sidecar for the
+inspected revision. The existing `hooks` array still lists all hook sources.
+An application can dispatch an event it observes using the same runner bundled
+by the native installer. Supply a working directory and tool identity from the
+host. Supply a session ID only when the host has one.
+
+```ts
+import { capturePlugin, inspectPlugin, runHooks } from "plugnz";
+
+const snapshot = capturePlugin(directory);
+const plugin = inspectPlugin(snapshot.directory);
+if (plugin.revision !== snapshot.revision) throw Error("Plugin snapshot changed");
+if (plugin.portableHooks) {
+  const result = await runHooks(plugin.portableHooks, {
+    version: 1, harness: "my-app", cwd, event: "tool.after", tool: { name, input, output },
+  }, snapshot.directory, { signal, env: childEnvironment });
+  if (result.context) deliverContext(result.context);
+}
+```
+
+Inspection executes no handlers. The caller owns authorization, event coverage,
+and delivery of declared effects. Supplying `env` replaces the child environment.
+Aborting `signal` terminates the active command and stops further dispatch.
+
+Codex and Claude command adapters map `UserPromptSubmit` to `prompt.submit`
+and put the submitted text in `prompt`. A version-2 handler can declare
+`requires: { deny: true }` on `tool.before` or `prompt.submit` and return
+`{ deny: "reason" }`. A denial stops subsequent handlers. The native adapter
+writes the matching blocking response. An enforcing command failure exits 2.
+Other adapters refuse packages that require these unsupported events or effects.
+Native permission and trust decisions still apply. Embedders that already own
+the native hook boundary can use `commandHookEvent` and `commandHookResult`
+from `plugnz/command-hooks` to share the translation.
+
 ## Declare required effects (configuration version 2)
 
-Use configuration `version: 2` to declare the context effects each handler may return. The installer compares these requirements against the selected adapter's version-specific evidence **before activating that package on that target**. The explicit `hooks build` command uses the same effect comparison and refuses unsupported output rather than publishing a partial build.
+Use configuration `version: 2` to declare the effects each handler may return. The installer compares these requirements against the selected adapter's version-specific evidence **before activating that package on that target**. The explicit `hooks build` command uses the same effect comparison and refuses unsupported output rather than publishing a partial build.
 
 | Handler declaration | Contract |
 | --- | --- |
-| No `requires`, or `{}` | Checks only; no nonblank context or continuation result. |
-| `"requires": { "context": true }` | Context may be returned on startup or tool events. |
+| No `requires`, or `{}` | Checks only. Return an empty result. |
+| `"requires": { "deny": true }` | May block a pending tool or a prompt on supported targets. |
+| `"requires": { "context": true }` | Context may be returned on startup, prompt or tool events where supported. |
 | `"requires": { "context": true, "continue": true }` at `turn.stop` | Feedback may request one more native pass. |
 
 `false` is equivalent to not declaring that effect. A declaration requires the **ability** to use an effect, not a nonempty result on every invocation: a context-capable handler may always return `{}` when there is nothing to add. Requirements are checked for each handler; one handler cannot borrow another's declaration. In version 2, an undeclared effect is rejected at runtime before it is delivered, even on a capable target. The handler itself has already run, so this is not an operating-system sandbox or a rollback of its side effects.
@@ -89,7 +126,7 @@ This package is supported by the evidenced Claude Code, Codex, OMP, Pi, and ZCod
 
 ### Version 1 compatibility
 
-Existing `version: 1` packages retain their behavior and still reject the new `requires` field. They do not receive static per-handler effect guarantees: the existing native output checks apply when they execute. To migrate, change the configuration version to 2 and add declarations for every effect a handler can return. No handler rewrite is required. The command's **stdin protocol remains `HookInput.version: 1`** and its result remains `{context?, continue?}`; configuration and event-protocol versions are independent.
+Existing `version: 1` packages retain their behavior and still reject the new `requires` field. They do not receive static per-handler effect guarantees: the existing native output checks apply when they execute. To migrate, change the configuration version to 2 and add declarations for every effect a handler can return. No handler rewrite is required. Both configuration versions send `HookInput.version: 1` on stdin. Version 1 accepts context and continuation. Version 2 also accepts a standalone `{ deny: "reason" }` on a declared pre-tool or prompt handler.
 
 These are capability requirements, not a guarantee that failing context retrieval will stop the harness. Native approval, execution permissions, failure handling, request timing, and subagent scope remain as documented below.
 
@@ -180,7 +217,7 @@ The compiler translates a root `plugin.json` containing `name`, `version`, and `
 ## Contract
 
 ```ts
-type HookEvent = "session.start" | "turn.stop" | "tool.before" | "tool.after";
+type HookEvent = "session.start" | "prompt.submit" | "turn.stop" | "tool.before" | "tool.after";
 
 interface HookInput {
   version: 1;
@@ -189,6 +226,7 @@ interface HookInput {
   cwd: string;
   sessionId?: string;
   reason?: string;
+  prompt?: string;
   tool?: {
     name: string;
     id?: string;
@@ -200,6 +238,7 @@ interface HookInput {
 }
 
 interface HookResult {
+  deny?: string;
   context?: string;
   continue?: boolean;
 }
@@ -222,13 +261,13 @@ console.log(JSON.stringify(result));
 
 The portable contract requires nonblank context and `continue: true` together at `turn.stop`. It rejects passive stop context, continuation without feedback, continuation from another event, and a repeated continuation when `stop.active` is already true. This limits the adapter to one feedback continuation per chain. A handler should return `{}` when no further work is needed.
 
-`continue: false` means this handler does not request continuation; it does not veto another handler or native queued work. Input replacement, tool denial, permission changes, and configured subagents are outside this result contract.
+`continue: false` means this handler does not request continuation; it does not veto another handler or native queued work. A declared denial can block a pending tool call or prompt.
 
 OpenCode supports an asynchronous stop check returning `{}`. Its idle notification cannot deliver stop feedback or hold the current turn open. Returning feedback/continuation there produces a diagnostic. It is not a synchronous completion gate, and process shutdown may interrupt asynchronous checks.
 
 ## Native map
 
-`plugnz hooks targets` exposes supported configuration versions (`configVersions: [1, 2]`), the native event, baseline version, context/continuation capabilities, and delivery timing from the adapter registry.
+`plugnz hooks targets` exposes supported configuration versions (`configVersions: [1, 2]`), the native event, baseline version, effect capabilities, and delivery timing from the adapter registry.
 
 | Harness baseline | `session.start` | `tool.before` | `tool.after` | `turn.stop` |
 | --- | --- | --- | --- | --- |

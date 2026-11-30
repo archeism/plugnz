@@ -1,6 +1,6 @@
 /** Admission for compiled portable hooks; it grants no support to native hook JSON. */
 import { createCapabilityEvidenceProfile, type CapabilityEvidenceProfile, type CapabilityRoute, type CapabilityStatus } from './capability-evidence';
-import { HOOK_EVENTS, type HookAdapter } from './hooks';
+import type { HookAdapter } from './hooks';
 import { PACKAGE_SEMANTICS, type CapabilityOperation, type PackageSemantic } from './semantic-inventory';
 
 export function portableHookProfile(
@@ -25,15 +25,37 @@ export function portableHookProfile(
       semantic, supported.has(semantic) ? 'supported' : 'unsupported',
     ])) as Record<PackageSemantic, CapabilityStatus>,
     hookPolicy: {
-      supportedEffects: Object.fromEntries(HOOK_EVENTS.map(event => [event, { context: adapter.capabilities[event].context, continue: adapter.capabilities[event].continue }])),
+      supportedEffects: Object.fromEntries(Object.entries(adapter.capabilities).map(([event, { context, continue: continuation, deny }]) =>
+        [event, { context, continue: continuation, ...(deny === undefined ? {} : { deny }) }])),
       manifestPrecedence: ['plugin.json', '.plugin/plugin.json', '.claude-plugin/plugin.json', '.codex-plugin/plugin.json', '.zcode-plugin/plugin.json'],
       supportedForms: ['portable-hooks'],
-      supportedEvents: HOOK_EVENTS,
+      supportedEvents: Object.keys(adapter.capabilities),
       supportedHandlerTypes: ['command'],
       matcherlessEvents: ['session.start', 'turn.stop'],
       supportedMatcherKinds: ['all', 'literal-set'],
       unsupportedHandlerFacets: ['async-enabled', 'async-non-boolean', 'argv-invalid', 'timeout-invalid', 'status-message-invalid'],
     },
     evidence: ['docs/hooks.md', 'docs/hooks-native-evidence.json'],
+  });
+}
+
+/** Local mixed-package route qualified against the native tool and prompt hooks. */
+export function localPortableToolHookProfile(adapter: HookAdapter, version: string): CapabilityEvidenceProfile {
+  const base = portableHookProfile(adapter, 'managed', ['install', 'update']);
+  const events = ['tool.before', 'tool.after', 'prompt.submit'];
+  const policy = base.hookPolicy!;
+  return createCapabilityEvidenceProfile({
+    ...base,
+    detectedVersion: version,
+    sourceTypes: ['local'],
+    semantics: {
+      ...base.semantics, 'ordinary-skills': 'supported', mcp: 'supported',
+      retirement: 'unverified', 'retention-safety': 'unverified',
+    },
+    hookPolicy: {
+      ...policy, supportedEvents: events, matcherlessEvents: ['prompt.submit'],
+      supportedEffects: Object.fromEntries(Object.entries(policy.supportedEffects!).filter(([event]) => events.includes(event))),
+    },
+    evidence: ['docs/hooks.md', 'docs/evidence/managed-native-hook-installs.md'],
   });
 }

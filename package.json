@@ -14,7 +14,11 @@
       "import": "./dist/index.mjs"
     },
     "./dist/*": "./dist/*",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./command-hooks": {
+      "types": "./dist/command-hooks.d.mts",
+      "import": "./dist/command-hooks.mjs"
+    }
   },
   "bin": {
     "plugnz": "dist/plugnz.mjs",

@@ -74,6 +74,8 @@ Native settings, hook and MCP declarations, and unrelated package resources
 remain outside the companion list. Cursor and OMP metadata-only mirror
 manifests are recognized; their additional behaviors are reported.
 
+For validated portable declarations, `portableHooks` and `runHooks` expose the same event contract as the installer. See [dispatch from an application](docs/hooks.md#use-the-same-hooks-from-an-application).
+
 The returned `hooks`, `restrictions` and `unsupported` arrays identify source
 declarations that have no equivalent in the plain skill/stdio projection. A
 consumer must account for them before exposing the plugin to another harness.
