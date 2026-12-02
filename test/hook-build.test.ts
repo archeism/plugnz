@@ -54,6 +54,16 @@ test('builds every target atomically and carries a real standalone runtime', () 
   expect(existsSync(join(source, 'plugnz.hooks.json'))).toBe(true);
 });
 
+for (const target of ['pi', 'omp', 'opencode']) test(`refuses prompt submission on ${target} without publishing a partial build`, () => {
+  const out = join(root, 'built');
+  writeFileSync(join(source, 'plugnz.hooks.json'), JSON.stringify({
+    version: 2,
+    hooks: { 'prompt.submit': [{ command: ['true'] }] },
+  }));
+  expect(failure(() => buildHooks(source, ['claude-code', target], out))).toContain('prompt.submit is unsupported');
+  expect(existsSync(out)).toBe(false);
+});
+
 test('refuses authored native artifact collisions without publishing a partial target', () => {
   writeFileSync(join(source, 'extension.mjs'), 'authored extension');
   const out = join(root, 'built');

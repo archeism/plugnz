@@ -180,7 +180,7 @@ The compiler translates a root `plugin.json` containing `name`, `version`, and `
 ## Contract
 
 ```ts
-type HookEvent = "session.start" | "turn.stop" | "tool.before" | "tool.after";
+type HookEvent = "session.start" | "prompt.submit" | "turn.stop" | "tool.before" | "tool.after";
 
 interface HookInput {
   version: 1;
@@ -189,6 +189,7 @@ interface HookInput {
   cwd: string;
   sessionId?: string;
   reason?: string;
+  prompt?: string;
   tool?: {
     name: string;
     id?: string;
@@ -208,6 +209,26 @@ interface HookResult {
 `session.start` means the adapter can supply context before the next agent prompt. Startup/resume/new-session distinctions are reported in `reason` only when available. OpenCode initializes lazily before the first model request and caches by session ID within the plugin instance; it does not treat plugin factory creation as a session.
 
 Tool handlers execute at the native before/after boundary. Context is consumed by a later model request; returning pre-tool context does not cause the model to reconsider an already selected call before that call executes. Post-tool failure coverage differs by harness and is listed below. The tool error flag follows the native harness's interpretation; a tool may return a failed shell command's output without marking the tool invocation itself as an error. Inspect the native result when that distinction matters. Missing native identifiers and native metadata remain absent.
+
+### Prompt submission
+
+`prompt.submit` passes the exact string from the native submit hook as `prompt` and may return additional context for the upcoming request. It inherits the native hook's trigger coverage. For example, Claude Code can fire `UserPromptSubmit` on turns it starts on its own. The portable result has no prompt replacement or blocking effect.
+
+| Harness | Native boundary |
+| --- | --- |
+| Claude Code, Codex, ZCode CLI | `UserPromptSubmit` exposes the prompt string and supports returning additional context. |
+| Pi | `input` sees raw input and supports handling or transforming it. `before_agent_start` can add a separate context message, after expansion and on the turn-start path. |
+| Oh My Pi | `before_agent_start` can add context during turn preparation. Preparation can rerun if its system prompt changes. |
+| OpenCode | `chat.message` receives resolved parts before persisting the user message. This boundary has structured parts and no separate additional-context return value. |
+
+Plugnz supports the first row for `prompt.submit`. The other three adapters reject packages declaring the event. Mapping their available boundaries would require a contract for resolved prompts and context timing. [Claude Code](https://code.claude.com/docs/en/hooks.md#userpromptsubmit) · [Codex](https://github.com/openai/codex/blob/979011409de0a60b52f179721948e65531d26144/codex-rs/hooks/src/events/user_prompt_submit.rs) · [ZCode](https://github.com/zai-org/ZCode/blob/aac4755666d09fdcd70272fcf063c077a639015f/apps/zcode-cli/packages/contracts/src/hooks/index.ts) · [Pi](https://github.com/earendil-works/pi/blob/abe508e1b89912adde45528136c3221eb69acdd7/packages/coding-agent/src/core/agent-session.ts#L1918-L2110) · [Oh My Pi](https://github.com/can1357/oh-my-pi/blob/v18.8.7/packages/coding-agent/src/session/agent-session.ts#L7635-L7680) · [OpenCode](https://github.com/anomalyco/opencode/blob/733b2c627e5aec39cb33cc22373bdce33053ef2c/packages/opencode/src/session/prompt.ts#L994-L1067)
+
+The native loopback probe checks that the handler sees the exact prompt once and that the first model request includes the hook's context. Claude Code 2.1.246 and ZCode CLI 0.16.9 passed. The Codex 0.166.0 run used an isolated, untrusted hook definition. Codex sent the model request without invoking that hook, so trusted native delivery remains unverified. These probes use a local synthetic provider. [Probe source](../test/native-hook-probe-commands.py)
+
+```sh
+python3 test/native-hook-probe-commands.py claude-code --prompt-submit --worktree "$PWD" --evidence /path/to/evidence
+unshare --net python3 test/native-hook-probe-commands.py zcode-cli --prompt-submit --worktree "$PWD" --evidence /path/to/evidence
+```
 
 ### Stop is explicit
 

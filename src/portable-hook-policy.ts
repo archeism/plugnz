@@ -13,6 +13,7 @@ export function portableHookProfile(
     'activation-reload', 'retirement', 'retention-safety',
     ...(operations.includes('disable') ? ['reversible-disable' as const] : []),
   ]);
+  const events = HOOK_EVENTS.filter(event => adapter.capabilities[event]);
   return createCapabilityEvidenceProfile({
     host: adapter.id,
     detectedVersion: adapter.baselineVersion,
@@ -25,12 +26,12 @@ export function portableHookProfile(
       semantic, supported.has(semantic) ? 'supported' : 'unsupported',
     ])) as Record<PackageSemantic, CapabilityStatus>,
     hookPolicy: {
-      supportedEffects: Object.fromEntries(HOOK_EVENTS.map(event => [event, { context: adapter.capabilities[event].context, continue: adapter.capabilities[event].continue }])),
+      supportedEffects: Object.fromEntries(events.map(event => [event, { context: adapter.capabilities[event]!.context, continue: adapter.capabilities[event]!.continue }])),
       manifestPrecedence: ['plugin.json', '.plugin/plugin.json', '.claude-plugin/plugin.json', '.codex-plugin/plugin.json', '.zcode-plugin/plugin.json'],
       supportedForms: ['portable-hooks'],
-      supportedEvents: HOOK_EVENTS,
+      supportedEvents: events,
       supportedHandlerTypes: ['command'],
-      matcherlessEvents: ['session.start', 'turn.stop'],
+      matcherlessEvents: ['session.start', 'prompt.submit', 'turn.stop'],
       supportedMatcherKinds: ['all', 'literal-set'],
       unsupportedHandlerFacets: ['async-enabled', 'async-non-boolean', 'argv-invalid', 'timeout-invalid', 'status-message-invalid'],
     },
