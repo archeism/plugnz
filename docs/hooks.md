@@ -180,7 +180,7 @@ The compiler translates a root `plugin.json` containing `name`, `version`, and `
 ## Contract
 
 ```ts
-type HookEvent = "session.start" | "turn.stop" | "tool.before" | "tool.after";
+type HookEvent = "session.start" | "prompt.submit" | "turn.stop" | "tool.before" | "tool.after";
 
 interface HookInput {
   version: 1;
@@ -189,6 +189,7 @@ interface HookInput {
   cwd: string;
   sessionId?: string;
   reason?: string;
+  prompt?: string;
   tool?: {
     name: string;
     id?: string;
@@ -208,6 +209,10 @@ interface HookResult {
 `session.start` means the adapter can supply context before the next agent prompt. Startup/resume/new-session distinctions are reported in `reason` only when available. OpenCode initializes lazily before the first model request and caches by session ID within the plugin instance; it does not treat plugin factory creation as a session.
 
 Tool handlers execute at the native before/after boundary. Context is consumed by a later model request; returning pre-tool context does not cause the model to reconsider an already selected call before that call executes. Post-tool failure coverage differs by harness and is listed below. The tool error flag follows the native harness's interpretation; a tool may return a failed shell command's output without marking the tool invocation itself as an error. Inspect the native result when that distinction matters. Missing native identifiers and native metadata remain absent.
+
+### Prompt submission
+
+`prompt.submit` supplies the exact submitted text in `prompt` and can add context to the upcoming request. Claude Code, Codex, and ZCode CLI map it to `UserPromptSubmit`. Other adapters reject packages declaring this event. This hook provides context and does not replace the submitted text.
 
 ### Stop is explicit
 

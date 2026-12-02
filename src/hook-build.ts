@@ -79,6 +79,8 @@ export function emitHooksToDirectory(adapter: HookAdapter, configValue: HookConf
   const config = validateHookConfig(configValue);
   for (const event of HOOK_EVENTS) {
     for (const [index, handler] of (config.hooks[event] ?? []).entries()) {
+      if (!adapter.capabilities[event]) throw new CompatibilityError(adapter.id, 'hooks', 'unsupported', 'docs/hooks.md',
+        `${adapter.id}: ${event} is unsupported`);
       const gap = hookEffectGap(handler.requires, adapter.capabilities[event]);
       if (gap !== null) throw new CompatibilityError(adapter.id, 'hooks', gap.status, 'docs/hooks.md',
         `${adapter.id}: ${event}[${index}] requires ${gap.effect}, but that effect is ${gap.status}`);

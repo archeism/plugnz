@@ -39,6 +39,13 @@ for (const adapter of [claude, codex, zcode]) describe('v' + version + ' ' + ada
     expect(native.hooks.SessionStart[0].hooks[0].async).toBe(false);
     expect(native.hooks.SessionStart[0].hooks[0].command).toBe(`node "\${CLAUDE_PLUGIN_ROOT}/hooks/plugnz-${adapter.id}.mjs"`);
   });
+  test('prompt submission preserves the submitted text and returns native context', () => {
+    const prompt = '  first line\nsecond line  ';
+    const receipt = run(adapter, 'prompt.submit', { hook_event_name: 'UserPromptSubmit', prompt }, '{context:input.prompt}');
+    expect(receipt.processResult.status).toBe(0);
+    expect(receipt.output).toEqual({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: prompt } });
+    expect(Object.keys(JSON.parse(receipt.files['hooks/hooks.json']!).hooks)).toEqual(['UserPromptSubmit']);
+  });
   test('pre context does not acquire allow, deny, or replacement fields', () => {
     const receipt = run(adapter, 'tool.before', { hookEventName: 'PreToolUse', toolName: 'Read', toolCallId: 'call-1', toolInput: { path: 'fixture' } }, "{context:input.tool.name+':'+input.tool.id+':'+input.tool.input.path}");
     expect(receipt.processResult.status).toBe(0);

@@ -3,7 +3,7 @@ import { DEFAULT_HOOK_TIMEOUT_MS, type HookAdapter, type HookConfig, type HookEv
 export interface CommandHookOptions {
   id: string;
   baselineVersion: string;
-  nativeEvents: Record<HookEvent, readonly string[]>;
+  nativeEvents: Record<Exclude<HookEvent, 'prompt.submit'>, readonly string[]> & Partial<Record<'prompt.submit', readonly string[]>>;
   contextDelivery: string;
   stopOutputSource: string;
   timeoutKey?: string;
@@ -15,6 +15,9 @@ export function commandHookAdapter(options: CommandHookOptions): HookAdapter {
     id: options.id,
     baselineVersion: options.baselineVersion,
     capabilities: {
+      ...(options.nativeEvents['prompt.submit'] ? {
+        'prompt.submit': { nativeEvent: options.nativeEvents['prompt.submit'].join(' / '), context: true, continue: false, delivery: 'before the next model request' },
+      } : {}),
       'session.start': { nativeEvent: options.nativeEvents['session.start'].join(' / '), context: true, continue: false, delivery: options.contextDelivery },
       'tool.before': { nativeEvent: options.nativeEvents['tool.before'].join(' / '), context: true, continue: false, delivery: options.contextDelivery },
       'tool.after': { nativeEvent: options.nativeEvents['tool.after'].join(' / '), context: true, continue: false, delivery: options.contextDelivery },
@@ -26,7 +29,7 @@ export function commandHookAdapter(options: CommandHookOptions): HookAdapter {
       const eventMap: Record<string, HookEvent> = {};
       for (const [event, handlers] of Object.entries(config.hooks)) {
         if (!handlers?.length) continue;
-        for (const name of options.nativeEvents[event as HookEvent]) {
+        for (const name of options.nativeEvents[event as HookEvent] ?? []) {
           eventMap[name] = event as HookEvent;
           // The wrapper awaits sequential handlers; let native timeout cover their budgets.
           const seconds = Math.ceil((handlers.reduce((sum, handler) => sum + (handler.timeoutMs ?? DEFAULT_HOOK_TIMEOUT_MS), 0) + 1_000) / 1_000);
@@ -55,6 +58,7 @@ try {
     cwd: native.cwd ?? process.cwd(),
     ...(native.session_id ?? native.sessionId ? { sessionId: native.session_id ?? native.sessionId } : {}),
     ...(native.source ?? native.reason ? { reason: native.source ?? native.reason } : {}),
+    ...(event === 'prompt.submit' ? { prompt: native.prompt } : {}),
     ...(isTool ? { tool: {
       name: native.tool_name ?? native.toolName,
       ...(native.tool_use_id ?? native.tool_call_id ?? native.toolCallId ? { id: native.tool_use_id ?? native.tool_call_id ?? native.toolCallId } : {}),

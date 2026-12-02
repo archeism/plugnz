@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 
-export const HOOK_EVENTS = ['session.start', 'turn.stop', 'tool.before', 'tool.after'] as const;
+export const HOOK_EVENTS = ['session.start', 'prompt.submit', 'turn.stop', 'tool.before', 'tool.after'] as const;
 export type HookEvent = typeof HOOK_EVENTS[number];
 export const HOOK_CONFIG_FILE = 'plugnz.hooks.json';
 export const DEFAULT_HOOK_TIMEOUT_MS = 10_000;
@@ -41,6 +41,7 @@ export interface HookInput {
   sessionId?: string;
   cwd: string;
   reason?: string;
+  prompt?: string;
   tool?: { name: string; id?: string; input?: unknown; output?: unknown; isError?: boolean };
   stop?: { active: boolean };
 }
@@ -48,7 +49,7 @@ export interface HookResult {
   context?: string;
   continue?: boolean;
 }
-export type HookCapabilities = Record<HookEvent, { nativeEvent: string; context: boolean; continue: boolean; delivery?: string }>;
+export type HookCapabilities = Record<Exclude<HookEvent, 'prompt.submit'>, { nativeEvent: string; context: boolean; continue: boolean; delivery?: string }> & Partial<Record<'prompt.submit', { nativeEvent: string; context: boolean; continue: boolean; delivery?: string }>>;
 export interface HookAdapter {
   id: string;
   baselineVersion: string;
@@ -145,7 +146,7 @@ export function readHookConfig(pluginRoot: string): HookConfig | undefined {
 
 export function validateHookInput(value: unknown): HookInput {
   const input = record(value, 'Hook input');
-  keys(input, ['version', 'event', 'harness', 'sessionId', 'cwd', 'reason', 'tool', 'stop'], 'Hook input');
+  keys(input, ['version', 'event', 'harness', 'sessionId', 'cwd', 'reason', 'prompt', 'tool', 'stop'], 'Hook input');
   if (input['version'] !== 1) throw new Error('Hook input version must be 1');
   const event = input['event'];
   if (!isHookEvent(event)) throw new Error('Hook input event is unsupported');
@@ -154,6 +155,10 @@ export function validateHookInput(value: unknown): HookInput {
   if (!isAbsolute(cwd)) throw new Error('Hook input cwd must be absolute');
   const sessionId = optionalText(input['sessionId'], 'Hook input sessionId');
   const reason = optionalText(input['reason'], 'Hook input reason');
+  const prompt = input['prompt'];
+  if (event === 'prompt.submit' ? typeof prompt !== 'string' : prompt !== undefined) {
+    throw new Error('Hook input prompt must be a string on prompt.submit only');
+  }
   let tool: HookInput['tool'];
   if (input['tool'] !== undefined) {
     const source = record(input['tool'], 'Hook input tool');
@@ -180,6 +185,7 @@ export function validateHookInput(value: unknown): HookInput {
   return {
     version: 1, event, harness, cwd,
     ...(sessionId === undefined ? {} : { sessionId }), ...(reason === undefined ? {} : { reason }),
+    ...(typeof prompt === 'string' ? { prompt } : {}),
     ...(tool === undefined ? {} : { tool }), ...(stop === undefined ? {} : { stop }),
   };
 }

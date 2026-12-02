@@ -6,6 +6,7 @@ const adapter = commandHookAdapter({
   id: 'zcode-cli',
   baselineVersion: '0.16.9',
   nativeEvents: {
+    'prompt.submit': ['UserPromptSubmit'],
     'session.start': ['SessionStart'],
     'tool.before': ['PreToolUse'],
     'tool.after': ['PostToolUse', 'PostToolUseFailure'],
