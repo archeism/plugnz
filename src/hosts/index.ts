@@ -23,8 +23,9 @@ import { grok, grokTargetProfile } from './grok';
 import { zcodeCli, zcodeCliTargetProfile } from './zcode-cli';
 import { hermes, hermesTargetProfile } from './hermes';
 import { openclaw, openclawTargetProfile } from './openclaw';
+import { antigravity, antigravityTargetProfile } from './antigravity';
 
-export const hosts: HostReader[] = [claudeCode, codex, kimi, cursor, omp, hermes, openclaw, pi, dcode, opencode, grok, zcodeCli];
+export const hosts: HostReader[] = [claudeCode, codex, kimi, cursor, omp, hermes, openclaw, pi, dcode, opencode, grok, zcodeCli, antigravity];
 
 /** Pure lifecycle target contracts for active native mutation routes. */
 export const targetProfiles = [
@@ -39,4 +40,5 @@ export const targetProfiles = [
   zcodeCliTargetProfile,
   hermesTargetProfile,
   openclawTargetProfile,
+  antigravityTargetProfile,
 ] as const satisfies readonly TargetProfile[];

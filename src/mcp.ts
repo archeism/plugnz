@@ -77,7 +77,7 @@ export function pointerMcpFile(manifestFile: string, pluginDir: string): string 
 
 export function normalizeTransport(def: RawServerDef): 'stdio' | 'http' | null {
   const type = typeof def['type'] === 'string' ? def['type'] : undefined;
-  if (type === 'http' || type === 'sse' || typeof def['url'] === 'string') return 'http';
+  if (type === 'http' || type === 'streamable-http' || type === 'sse' || typeof def['url'] === 'string' || typeof def['serverUrl'] === 'string') return 'http';
   if (type === 'stdio' || typeof def['command'] === 'string') return 'stdio';
   return null;
 }

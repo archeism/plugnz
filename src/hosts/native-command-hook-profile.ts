@@ -25,7 +25,7 @@ export function nativeCommandHookProfile(options: {
       [key, supported.has(key) ? 'supported' : 'unsupported'])) as CapabilityEvidenceProfile['semantics'],
     hookPolicy: {
       manifestPrecedence: [options.manifest],
-      siblingManifests: [...new Set([...options.siblings, HOOK_CONFIG_FILE])],
+      siblingManifests: [...new Set([...options.siblings, HOOK_CONFIG_FILE, 'hooks.json'])],
       supportedForms: ['manifest-file'],
       supportedEvents: options.events,
       supportedHandlerTypes: ['command'],

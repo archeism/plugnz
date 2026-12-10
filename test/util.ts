@@ -57,6 +57,7 @@ export function isolatedHostEnv(home: string): Record<string, string> {
     OPEN_PLUGIN_ZCODE_CLI_BIN: join(home, 'missing-zcode'),
     OPEN_PLUGIN_OPENCLAW_BIN: join(home, 'missing-openclaw'),
     OPEN_PLUGIN_OPENCLAW_ROOT: join(home, '.openclaw'),
+    OPEN_PLUGIN_ANTIGRAVITY_ROOT: join(home, '.gemini', 'config'),
     OPEN_PLUGIN_OPENCLAW_CONFIG_PATH: join(home, '.openclaw', 'openclaw.json'),
   };
 }

@@ -307,7 +307,7 @@ export function zcodeNativeHookProfile(): CapabilityEvidenceProfile {
     }),
     hookPolicy: {
       manifestPrecedence: ['.zcode-plugin/plugin.json', '.claude-plugin/plugin.json', 'plugin.json'],
-      siblingManifests: ['.claude-plugin/plugin.json', '.codex-plugin/plugin.json', HOOK_CONFIG_FILE],
+      siblingManifests: ['.claude-plugin/plugin.json', '.codex-plugin/plugin.json', HOOK_CONFIG_FILE, 'hooks.json'],
       supportedForms: ['default-file'],
       supportedEvents: ['UserPromptSubmit', 'PostToolUse', 'PostToolUseFailure', 'Stop'],
       supportedHandlerTypes: ['command'],

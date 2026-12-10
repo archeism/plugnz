@@ -216,8 +216,12 @@ export function admitPackageSemanticsFromProfiles(
     ? nativeSpecialized.filter(candidate => {
         if (candidate.hookPolicy === null) return false;
         const selectedManifest = candidate.hookPolicy.manifestPrecedence.find(path => request.inventory.manifestPaths.includes(path));
-        return selectedManifest !== undefined
-          && request.inventory.hookDeclarations.some(declaration => declaration.manifestPath === selectedManifest);
+        if (selectedManifest !== undefined
+          && request.inventory.hookDeclarations.some(declaration => declaration.manifestPath === selectedManifest)) {
+          return true;
+        }
+        return candidate.hookPolicy.supportedForms.includes('antigravity-hooks')
+          && request.inventory.hookDeclarations.some(declaration => declaration.form === 'antigravity-hooks');
       })
     : [];
   const ordinary = candidates.filter(candidate => candidate.packageFormat === undefined);
@@ -429,12 +433,14 @@ function unsupportedHookDeclaration(
   const selectedManifest = policy.manifestPrecedence.find((path) => inventory.manifestPaths.includes(path));
   const hasSelectedManifestHooks = selectedManifest !== undefined
     && inventory.hookDeclarations.some(declaration => declaration.manifestPath === selectedManifest);
-  const hasSelectedHooks = hasSelectedManifestHooks
-    || inventory.hookDeclarations.some(declaration =>
-      declaration.manifestPath === null && policy.supportedForms.includes(declaration.form));
+  const hasSelectedFormHooks = inventory.hookDeclarations.some(declaration =>
+    declaration.manifestPath === null && policy.supportedForms.includes(declaration.form));
+  const hasSelectedHooks = hasSelectedManifestHooks || hasSelectedFormHooks;
   const siblings = hasSelectedHooks ? policy.siblingManifests : undefined;
   const declarations = inventory.hookDeclarations.filter(({ manifestPath, source, form }) => {
-    if (form === 'portable-hooks' && hasSelectedManifestHooks && siblings?.includes(source)) return false;
+    if (hasSelectedHooks && manifestPath === null && !policy.supportedForms.includes(form) && siblings?.includes(source)) {
+      return false;
+    }
     return manifestPath === null || manifestPath === selectedManifest || !siblings?.includes(manifestPath);
   });
   const supportedSources = new Set<string>();
