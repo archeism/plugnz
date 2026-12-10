@@ -426,7 +426,7 @@ describe('Pi 1.9.0 owned package bundles', () => {
     expect(runJson(['doctor', '--target', 'pi']).json.some((f: { mark: string; message: string }) =>
       f.mark === '✓' && f.message.includes("server 'my_mcp'") && f.message.includes('bin/my-mcp'))).toBe(true);
 
-    // Direct remove of an un-migrated legacy hook-package cleans up dir and settings.extensions entry.
+    // Direct remove of an un-migrated legacy hook-package recorded in a v1 ledger cleans up dir and settings.extensions entry.
     const legacyId = 'unmigrated@local';
     const legacyDir = join(piDir, '.plgnz', 'hook-packages', hookIdentityKey(legacyId));
     const legacyEntry = join(legacyDir, 'extension.mjs');
@@ -441,9 +441,10 @@ describe('Pi 1.9.0 owned package bundles', () => {
       ...currentSettings,
       extensions: ['/keep/user.mjs', legacyEntry],
     }, null, 2) + '\n');
-    const state = JSON.parse(readFileSync(join(home, 'state.json'), 'utf8'));
-    state.installs.push({ host: 'pi', id: legacyId, source: join(root, 'gone'), sourceSha: 'local', ownership: 'plgnz' });
-    writeFileSync(join(home, 'state.json'), JSON.stringify(state));
+    writeFileSync(join(home, 'state.json'), JSON.stringify({
+      version: 1,
+      installs: [{ host: 'pi', id: legacyId, source: join(root, 'gone'), sourceSha: 'local', ownership: 'plgnz' }],
+    }));
 
     runJson(['remove', legacyId, '--target', 'pi']);
     expect(existsSync(legacyDir)).toBe(false);

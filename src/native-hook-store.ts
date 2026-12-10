@@ -27,6 +27,11 @@ export interface NativeHookOwner {
   payloadFingerprint?: string;
   /** Native role names claimed by a portable-agent package. */
   agents?: string[];
+  /** Authoritative lifecycle provenance recorded by managed lifecycle adapters. */
+  scopeId?: string;
+  sourceType?: 'local' | 'git';
+  sourceRevision?: string;
+  sourceLocator?: string | null;
 }
 
 function entryExists(path: string): boolean {
@@ -62,6 +67,10 @@ export function readHookOwner(root: string): NativeHookOwner | null {
     typeof value.pluginId !== 'string' || typeof value.source !== 'string' ||
     typeof value.sourceSha !== 'string' || typeof value.fingerprint !== 'string' ||
     (value.payloadFingerprint !== undefined && typeof value.payloadFingerprint !== 'string') ||
+    (value.scopeId !== undefined && typeof value.scopeId !== 'string') ||
+    (value.sourceType !== undefined && value.sourceType !== 'local' && value.sourceType !== 'git') ||
+    (value.sourceRevision !== undefined && typeof value.sourceRevision !== 'string') ||
+    (value.sourceLocator !== undefined && value.sourceLocator !== null && typeof value.sourceLocator !== 'string') ||
     (value.agents !== undefined && (!Array.isArray(value.agents) ||
       value.agents.some(agent => typeof agent !== 'string' || !/^[a-z0-9][a-z0-9._-]*:[a-z][a-z0-9-]*$/iu.test(agent)) ||
       new Set(value.agents).size !== value.agents.length))) {

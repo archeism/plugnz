@@ -233,8 +233,8 @@ for (const id of ['pi', 'opencode']) {
     const result = cli(['update', 'automatic-hooks', '--target', id]);
     expect(result.status).toBe(1);
     const report = JSON.parse(result.stdout);
-    expect(report.outcomes[0]?.action).toBe('not-attempted');
-    expect(report.outcomes[0]?.route).toBe('none');
+    expect(report.outcomes[0]?.action).toBe(id === 'pi' ? 'retain-prior' : 'not-attempted');
+    expect(report.outcomes[0]?.route).toBe(id === 'pi' ? 'managed' : 'none');
     expect(report.outcomes[0]?.reason?.code).toBe('capability.unverified');
     expect(report.summary.mutationStarted).toBe(false);
     expect(readFileSync(join(home, 'state.json'), 'utf8')).toBe(state);
@@ -322,14 +322,15 @@ for (const failingRoute of ['writer', 'planner'] as const) {
   for (const dryRun of [false, true]) {
     for (const verb of ['install', 'add']) {
       test(`${verb} reports a ${failingRoute} refusal alongside another route (${dryRun ? 'dry' : 'applied'})`, () => {
-        const piNative = target('pi'), codexNative = target('codex');
+        const opencodeNative = target('opencode'), codexNative = target('codex');
         if (failingRoute === 'writer') {
-          writeFileSync(join(piNative, 'settings.json'), JSON.stringify({ extensions: 'invalid-array' }));
+          mkdirSync(join(opencodeNative, '.plgnz'), { recursive: true });
+          writeFileSync(join(opencodeNative, '.plgnz', 'hook-packages'), 'not-a-directory\n');
         } else {
           writeFiles(source, { 'hooks/plugnz-codex.mjs': '// Authored file collides with generated wrapper.\n' });
         }
-        const piBefore = fingerprintTree(piNative), codexBefore = fingerprintTree(codexNative);
-        const result = cli([verb, source, '--target', 'pi', '--target', 'codex', ...(dryRun ? ['--dry-run'] : [])]);
+        const opencodeBefore = fingerprintTree(opencodeNative), codexBefore = fingerprintTree(codexNative);
+        const result = cli([verb, source, '--target', 'opencode', '--target', 'codex', ...(dryRun ? ['--dry-run'] : [])]);
         expect(result.status).toBe(1);
         if (!result.stdout.trim()) throw new Error('Empty CLI report: ' + result.stderr);
         const report = parseLifecycleReport(JSON.parse(result.stdout));
@@ -338,14 +339,14 @@ for (const failingRoute of ['writer', 'planner'] as const) {
         expect(report.summary.changed).toBe(!dryRun);
         expect(report.summary.terminalPhase).toBe(dryRun ? 'preflight' : 'apply');
         expect(report.plan).toHaveLength(failingRoute === 'writer' ? 2 : 1);
-        const failed = failingRoute === 'writer' ? 'pi' : 'codex';
-        const succeeded = failingRoute === 'writer' ? 'codex' : 'pi';
+        const failed = failingRoute === 'writer' ? 'opencode' : 'codex';
+        const succeeded = failingRoute === 'writer' ? 'codex' : 'opencode';
         if (failingRoute === 'writer') expect(report.outcomes.find(row => row.scope.target.kind === failed)?.result).toBe('failed');
         else expect(report.summary.reason?.diagnostic).toContain('authored hook artifact');
         expect(report.outcomes.find(row => row.scope.target.kind === succeeded)?.result).toBe('succeeded');
         expect(report.outcomes.find(row => row.scope.target.kind === succeeded)?.changed).toBe(!dryRun);
-        if (dryRun || failed === 'pi') expect(fingerprintTree(piNative)).toBe(piBefore);
-        else expect(fingerprintTree(piNative) === piBefore).toBe(false);
+        if (dryRun || failed === 'opencode') expect(fingerprintTree(opencodeNative)).toBe(opencodeBefore);
+        else expect(fingerprintTree(opencodeNative) === opencodeBefore).toBe(false);
         if (dryRun || failed === 'codex') expect(fingerprintTree(codexNative)).toBe(codexBefore);
         else expect(fingerprintTree(codexNative) === codexBefore).toBe(false);
         expect(existsSync(join(home, 'state.json'))).toBe(!dryRun);

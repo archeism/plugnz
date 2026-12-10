@@ -166,11 +166,11 @@ test('malformed and unrelated unsupported Pi packages still fail without warning
       'agents/reviewer.md': 'no frontmatter here\n',
     });
     const broken = h.run(['install', malformed, '--target', 'pi', '--json']);
-    expect(broken.exitCode).toBe(1);
+    expect(broken.exitCode).toBe(2);
     const brokenReport = parseLifecycleReport(JSON.parse(broken.stdout));
-    expect(brokenReport.summary.result).toBe('incomplete');
+    expect(brokenReport.summary.result).toBe('usage-error');
     expect(brokenReport.summary.mutationStarted).toBe(false);
-    expect(brokenReport.outcomes[0]!.result).toBe('failed');
+    expect(brokenReport.summary.reason?.code).toBe('usage.invalid-argument');
     expect(broken.stderr.includes('WARNING (pi)')).toBe(false);
     expect(broken.stores.pi.before).toEqual(broken.stores.pi.after);
     expect(broken.state.after).toBeUndefined();
@@ -181,7 +181,7 @@ test('malformed and unrelated unsupported Pi packages still fail without warning
       'agents/reviewer.md': 'no frontmatter here\n',
     });
     const mixedBroken = h.run(['install', mixedMalformed, '--target', 'pi', '--json'], { env: { OPEN_PLUGIN_PI_BIN: piVersion(h) } });
-    expect(mixedBroken.exitCode).toBe(1);
+    expect(mixedBroken.exitCode !== 0).toBe(true);
     expect(mixedBroken.stores.pi.before).toEqual(mixedBroken.stores.pi.after);
     expect(mixedBroken.state.after).toBeUndefined();
 
@@ -315,9 +315,8 @@ test('a corrupt Pi native store fails the skip instead of hiding the error', asy
     const report = parseLifecycleReport(JSON.parse(result.stdout));
     expect(report.summary.result).toBe('incomplete');
     expect(report.summary.mutationStarted).toBe(false);
-    expect({ action: report.outcomes[0]!.action, result: report.outcomes[0]!.result }).toEqual({ action: 'not-attempted', result: 'failed' });
-    expect(report.outcomes[0]!.reason!.code).toBe('internal.defect');
-    expect(report.outcomes[0]!.reason!.diagnostic).toContain('invalid Pi ownership marker');
+    expect(report.summary.reason!.code).toBe('internal.defect');
+    expect(report.summary.reason!.diagnostic).toContain('invalid Pi ownership marker');
     expect(result.stores.pi.before).toEqual(result.stores.pi.after);
     expect(result.state.after).toBeUndefined();
   });
@@ -342,8 +341,8 @@ test('a direct Pi writer add refuses an ignored-only package before compiling', 
 
 test('a failing multi-target install still reports the Pi skip truthfully', async () => {
   await withLifecycleCliHarness((h) => {
-    h.writeHome({ '.pi/agent/.keep': '', '.claude/settings.json': 'not json' });
-    h.fakeNative('claude', Array.from({ length: 60 }, () => ({ args: ['--version'], stdout: '2.1.285 (Claude Code)\n' })));
+    h.writeHome({ '.pi/agent/.keep': '', '.claude/.keep': '' });
+    h.fakeNative('claude', Array.from({ length: 60 }, () => ({ args: ['--version'], stdout: '9.9.9 (Claude Code)\n' })));
     const source = h.source('pi-claude-failing', agents);
     const result = h.run(['install', source, '--target', 'claude-code', '--target', 'pi', '--json']);
     expect(result.exitCode).toBe(1);

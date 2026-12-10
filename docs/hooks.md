@@ -110,7 +110,7 @@ npx plugnz install ./my-hook-package --target claude-code --target pi
 
 `install <source>` uses the same lifecycle as `add <source>`. Compilation happens in the target's staging area before activation. Handlers run when the harness emits their events; installation does not execute them. Updates start from the recorded authored source and compile again. Updating a Pi package preserves an existing extension registration's position and exact settings bytes when its membership is unchanged. Native enablement and hook trust remain native decisions.
 
-Claude Code, Codex, OMP, and ZCode use their native plugin stores. Pi receives an owned Pi Package (`package.json` + `extension.mjs`, plus optional `skills/` and `pi.registerMcpServer(...)` registrations) registered in `settings.json` `"packages"` (see [`docs/hosts/pi.md`](hosts/pi.md)). OpenCode receives an owned package and a native plugin loader file. The Pi and OpenCode routes support install, update, and remove; their `sync` route is unsupported.
+Claude Code, Codex, OMP, and ZCode use their native plugin stores. Pi receives an owned Pi Package (`package.json` + `extension.mjs`, plus optional `skills/` and `pi.registerMcpServer(...)` registrations) registered in `settings.json` `"packages"` (see [`docs/hosts/pi.md`](hosts/pi.md)) and supports full lifecycle `sync` / `sync --manifest` / `retire-source` alongside `install`, `update`, and `remove`. OpenCode receives an owned package and a native plugin loader file; OpenCode supports `install`, `update`, and `remove` while its `sync` route remains unsupported.
 
 ### Inspect compatibility without claiming runtime proof
 
