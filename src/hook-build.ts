@@ -10,8 +10,9 @@ import { hookAdapter as omp } from './hosts/omp-hooks';
 import { hookAdapter as pi } from './hosts/pi-hooks';
 import { hookAdapter as opencode } from './hosts/opencode-hooks';
 import { hookAdapter as zcodeCli } from './hosts/zcode-cli-hooks';
+import { hookAdapter as antigravity } from './hosts/antigravity-hooks';
 
-export const hookAdapters: readonly HookAdapter[] = [claudeCode, codex, omp, pi, opencode, zcodeCli];
+export const hookAdapters: readonly HookAdapter[] = [claudeCode, codex, omp, pi, opencode, zcodeCli, antigravity];
 const RUNTIME_FILE = 'hook-runtime.mjs';
 let developmentRuntime: string | undefined;
 

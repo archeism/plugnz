@@ -13,6 +13,7 @@ import { ompLifecycle, ompWriter } from './hosts/omp-writer';
 import { piHookWriter, piLifecycle } from './hosts/pi-hook-writer';
 import { zcodeCliLifecycle, zcodeCliWriter } from './hosts/zcode-cli-writer';
 import { openclawLifecycle, openclawWriter } from './hosts/openclaw-writer';
+import { antigravityLifecycle, antigravityWriter } from './hosts/antigravity-writer';
 
 function plannerHost(
   kind: string,
@@ -42,6 +43,7 @@ export const lifecyclePlannerHostKinds = [
   'grok',
   'zcode-cli',
   'openclaw',
+  'antigravity',
 ] as const;
 
 /** Fresh adapters for one command. Claude snapshots its CLI at construction. */
@@ -58,5 +60,6 @@ export function createLifecyclePlannerHosts(): readonly PlannerHost[] {
     plannerHost('grok', createGrokLifecycleAdapter(), grokWriter.plannedNativeId),
     plannerHost('zcode-cli', zcodeCliLifecycle, zcodeCliWriter.plannedNativeId),
     plannerHost('openclaw', openclawLifecycle, openclawWriter.plannedNativeId),
+    plannerHost('antigravity', antigravityLifecycle, antigravityWriter.plannedNativeId),
   ];
 }
