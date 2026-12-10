@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fingerprintTree } from '../src/fingerprint';
@@ -893,3 +893,44 @@ function updateSnapshot(
     inventory,
   });
 }
+
+test('unmanaged Claude install with symlinked .claude-plugin survives inventory and does not block sibling sync', async () => {
+  await withClaude(async (root) => {
+    const externalTarget = join(root, 'external-xcode-plugin/.claude-plugin');
+    mkdirSync(externalTarget, { recursive: true });
+    writeFileSync(join(externalTarget, 'plugin.json'), '{"name":"xcode","version":"1.0.0"}');
+
+    const unmanagedInstall = resolve(root, 'plugins/cache/claude-plugins-official/xcode/1.0.0');
+    mkdirSync(unmanagedInstall, { recursive: true });
+    symlinkSync(externalTarget, join(unmanagedInstall, '.claude-plugin'));
+
+    mkdirSync(join(root, 'plugins'), { recursive: true });
+    writeFileSync(join(root, 'plugins/installed_plugins.json'), JSON.stringify({
+      version: 2,
+      plugins: {
+        'xcode@claude-plugins-official': [{
+          scope: 'user',
+          installPath: unmanagedInstall,
+          version: '1.0.0',
+        }],
+      },
+    }, null, 2));
+    writeFileSync(join(root, 'settings.json'), JSON.stringify({
+      enabledPlugins: { 'xcode@claude-plugins-official': true },
+    }));
+
+    const host = createClaudeCodeLifecycleHost();
+    const observed = await host.observeTarget(claudeTarget);
+    const xcode = observed.installations.find((entry) => entry.nativeId === 'xcode@claude-plugins-official');
+    expect(xcode !== undefined).toBe(true);
+    expect(xcode?.ownership).toEqual({ kind: 'unmanaged' });
+    expect(typeof xcode?.installedFingerprint).toBe('string');
+    expect(xcode?.installedFingerprint?.length).toBe(64);
+
+    // Sibling owned plugin install succeeds cleanly without touching the unmanaged symlink
+    const siblingSnapshot = updateSnapshot(root, 'unmanaged-symlink-sibling', '1.0.0', 'e'.repeat(40), 'install');
+    await activate(host, siblingSnapshot);
+    expect(lstatSync(join(unmanagedInstall, '.claude-plugin')).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(join(unmanagedInstall, '.claude-plugin'))).toBe(externalTarget);
+  });
+});

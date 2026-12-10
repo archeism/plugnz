@@ -1224,20 +1224,30 @@ function observeClaudeInstallations(target: LifecycleReadbackData['target'], ver
     const installPath = resolve(recordedPath);
     if (!existsSync(installPath)) continue;
     const marker = readOwnership(installPath);
-    const digest = fingerprintTree(installPath);
+    const owned = marker?.pluginId === id;
+    let digest: string;
+    if (owned) {
+      digest = fingerprintTree(installPath);
+    } else {
+      try {
+        digest = fingerprintTree(installPath);
+      } catch {
+        digest = new CryptoHasher('sha256').update(`unmanaged-claude\0${id}\0${installPath}`).digest('hex');
+      }
+    }
     const sha = row['gitCommitSha'];
     const revision = typeof sha === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(sha) ? sha : undefined;
     const locator = marker === null ? undefined : gitLocator(marker.source);
-    const resolvedScopeId = marker?.pluginId === id
+    const resolvedScopeId = owned
       ? (marker.scopeId ?? resolveLegacyV1MarkerScopeId({ target, nativeId: id, marker, installedFingerprint: digest, installedRoot: installPath }))
       : undefined;
-    const observedRoute = marker?.pluginId === id && marker.scopeId !== undefined ? observedOwnedRoute(installPath) : undefined;
+    const observedRoute = owned && marker.scopeId !== undefined ? observedOwnedRoute(installPath) : undefined;
     const on = enabledPlugins[id] === true;
     const at = id.indexOf('@');
     installations.push({
       nativeId: id,
       packageName: at === -1 ? id : id.slice(0, at),
-      ownership: marker?.pluginId === id
+      ownership: owned
         ? {
           kind: 'owned',
           proof: marker.adopted === true ? 'adopted' : 'created',
@@ -1254,7 +1264,7 @@ function observeClaudeInstallations(target: LifecycleReadbackData['target'], ver
       source: revision !== undefined && locator !== undefined
         ? { type: 'git', immutableRevision: revision, locator }
         : null,
-      contentRoots: lifecycleContentRoots(id, installPath, digest),
+      contentRoots: lifecycleContentRoots(id, installPath, digest, owned),
     });
   }
   return installations;
@@ -1585,7 +1595,8 @@ function lifecycleCatalogConforms(nativeId: string, installPath: string, target:
   if (market === undefined) return false;
   const registered = registeredLifecycleCatalogMember(nativeId);
   const owner = readOwnership(installPath);
-  const ownerScopeId = owner?.scopeId ?? (owner?.pluginId === nativeId ? resolveLegacyV1MarkerScopeId({ target, nativeId, marker: owner, installedFingerprint: fingerprintTree(installPath), installedRoot: installPath }) : undefined);
+  if (owner?.pluginId !== nativeId) return false;
+  const ownerScopeId = owner.scopeId ?? resolveLegacyV1MarkerScopeId({ target, nativeId, marker: owner, installedFingerprint: fingerprintTree(installPath), installedRoot: installPath });
   if (registered !== null && registered.root !== lifecycleCatalogRoot(nativeId)) {
     if (ownerScopeId === undefined) return false;
     const manifest = existsSync(join(installPath, '.plugin', 'plugin.json')) ? join(installPath, '.plugin', 'plugin.json') : join(installPath, 'plugin.json');
@@ -1603,9 +1614,21 @@ function lifecycleCatalogConforms(nativeId: string, installPath: string, target:
   return owner?.pluginId === nativeId && catalogOwner?.pluginId === nativeId && owner.scopeId === catalogOwner.scopeId && fingerprintTree(copy) === fingerprintTree(installPath);
 }
 
-function lifecycleContentRoots(nativeId: string, installPath: string, digest: string): LifecycleReadbackData['contentRoots'] {
+function lifecycleContentRoots(nativeId: string, installPath: string, digest: string, owned = true): LifecycleReadbackData['contentRoots'] {
   const copy = registeredLifecycleCatalogMember(nativeId)?.member ?? lifecycleCatalogCopy(nativeId);
-  return [{ label: 'plugin', path: installPath, fingerprint: digest }, ...(existsSync(copy) ? [{ label: 'catalog-plugin', path: copy, fingerprint: fingerprintTree(copy) }] : []), ...lifecycleCatalogEntryObservation(nativeId)];
+  let copyRoot: LifecycleReadbackData['contentRoots'][number] | undefined;
+  if (existsSync(copy)) {
+    if (owned) {
+      copyRoot = { label: 'catalog-plugin', path: copy, fingerprint: fingerprintTree(copy) };
+    } else {
+      try {
+        copyRoot = { label: 'catalog-plugin', path: copy, fingerprint: fingerprintTree(copy) };
+      } catch {
+        copyRoot = { label: 'catalog-plugin', path: copy, fingerprint: new CryptoHasher('sha256').update(`unmanaged-claude-catalog\0${nativeId}\0${copy}`).digest('hex') };
+      }
+    }
+  }
+  return [{ label: 'plugin', path: installPath, fingerprint: digest }, ...(copyRoot ? [copyRoot] : []), ...lifecycleCatalogEntryObservation(nativeId)];
 }
 
 function retireLifecycleCatalog(nativeId: string, scopeId: string): void {
