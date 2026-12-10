@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSyn
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createDeploymentScopeIdentity } from '../src/deployment-scope';
 import { fingerprintTree } from '../src/fingerprint';
 import { kimiWriter, kimiLifecycle } from '../src/hosts/kimi-writer';
 import { kimi } from '../src/hosts/kimi';
@@ -601,6 +602,47 @@ describe('Kimi lifecycle preflight', () => {
       expect(spawnSync('ln', ['-s', join(home, 'elsewhere', 'registry'), join(root, 'plugins', 'installed.json')]).status).toBe(0);
       let metadataFailure: Error | undefined; try { await kimiWriter.add(plugin, resolved, { dryRun: true }); } catch (error) { metadataFailure = error as Error; }
       expect(metadataFailure?.message).toContain('managed metadata is a symlink');
+    });
+  });
+});
+
+describe('Kimi legacy v1 marker scopeId resolution', () => {
+  test('resolves pre-scopeId legacy v1 marker against imported v2 legacy claim', async () => {
+    await withKimi(async ({ root, home, plugin, resolved }) => {
+      const prevHome = process.env['OPEN_PLUGIN_HOME'];
+      process.env['OPEN_PLUGIN_HOME'] = home;
+      try {
+        await withKimiNative(home, async () => {
+          await kimiWriter.add(plugin, resolved);
+          const managed = join(home, '.kimi-code', 'plugins', 'managed', 'demo');
+          const installedFp = fingerprintTree(managed);
+          const expectedScope = createDeploymentScopeIdentity(
+            { kind: 'local', locator: resolved.sourceUri },
+            { kind: 'kimi', instance: 'default' },
+          );
+          mkdirSync(home, { recursive: true });
+          writeFileSync(join(home, 'state.json'), JSON.stringify({
+            version: 1,
+            installs: [{
+              host: 'kimi',
+              id: 'demo',
+              source: resolved.sourceUri,
+              sourceSha: resolved.sha,
+              fingerprint: plugin.contentFingerprint,
+              installedFingerprint: installedFp,
+              installedAt: '2026-10-10T18:40:12.937Z',
+              ownership: 'plgnz',
+            }],
+          }));
+          const observed = await createLifecycleHostAdapter(kimiLifecycle).observeTarget({ kind: 'kimi', instance: 'default' });
+          const row = observed.installations.find((entry) => entry.nativeId === 'demo');
+          expect(row?.ownership).toEqual({ kind: 'owned', proof: 'created', scopeId: expectedScope.id, proofId: 'marker:demo' });
+        });
+      } finally {
+        if (prevHome === undefined) delete process.env['OPEN_PLUGIN_HOME'];
+        else process.env['OPEN_PLUGIN_HOME'] = prevHome;
+        void root;
+      }
     });
   });
 });

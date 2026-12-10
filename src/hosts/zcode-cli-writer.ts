@@ -7,7 +7,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readF
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createCapabilityEvidenceProfile, type CapabilityEvidenceProfile, type CapabilityStatus } from '../capability-evidence';
-import { fingerprintTree } from '../fingerprint';
+import { fingerprintInstallation, fingerprintTree } from '../fingerprint';
 import type { AddOptions, HostWriter, InstalledPlugin, PinOptions, PinOutcome } from '../host';
 import type {
   CleanupDisposition,
@@ -26,6 +26,7 @@ import type {
   TargetVersionObservation,
 } from '../lifecycle-host';
 import { createLifecycleHostAdapter, createTargetInventoryObservation } from '../lifecycle-runtime';
+import { resolveLegacyV1MarkerScopeId } from '../legacy-claim-ownership';
 import { zcodeCliConfigRoot, zcodeCliRoot } from '../paths';
 import { CryptoHasher, spawnSync as bunShapedSpawnSync } from '../runtime';
 import { PACKAGE_SEMANTICS, type PackageSemantic } from '../semantic-inventory';
@@ -444,13 +445,43 @@ function installationFor(native: ReturnType<typeof readZcodeNativeRecords>[numbe
   const marker = readZcodeOwnership(root);
   const owned = marker !== null && marker.nativeId === native.id && native.scope === 'user';
   const digest = fingerprintTree(root);
-  const enabled = readZcodeEnabledPluginIds().get(native.id) === true;
   const resources = resourceObservation(root, digest);
+  const installationFingerprint = owned && resources.roots.length > 0
+    ? fingerprintInstallation({
+      id: native.id,
+      name: native.name,
+      path: root,
+      contentRoots: Object.fromEntries(resources.roots.map((item) => [item.label, item.path])),
+    })
+    : digest;
+  const markerCandidate = owned
+    ? { source: marker.source, pluginId: marker.logicalId, fingerprint: marker.fingerprint, scopeId: marker.scopeId }
+    : null;
+  const matchesLegacy = (markerId: string, expectedId: string) => marker !== null && markerId === marker.logicalId && expectedId === native.id;
+  const resolvedScopeId = owned
+    ? (marker.scopeId
+      ?? resolveLegacyV1MarkerScopeId({
+        target: { kind: 'zcode-cli', instance: 'default' },
+        nativeId: native.id,
+        marker: markerCandidate,
+        installedFingerprint: installationFingerprint,
+        matchesPluginId: matchesLegacy,
+      })
+      ?? resolveLegacyV1MarkerScopeId({
+        target: { kind: 'zcode-cli', instance: 'default' },
+        nativeId: native.id,
+        marker: markerCandidate,
+        installedFingerprint: digest,
+        installedRoot: root,
+        matchesPluginId: matchesLegacy,
+      }))
+    : undefined;
+  const enabled = readZcodeEnabledPluginIds().get(native.id) === true;
   return {
     nativeId: native.id,
     packageName: native.name,
     ownership: owned
-      ? { kind: 'owned', proof: 'created', scopeId: marker.scopeId ?? marker.logicalId, proofId: `marker:${native.id}` }
+      ? { kind: 'owned', proof: 'created', scopeId: resolvedScopeId ?? marker.logicalId, proofId: `marker:${native.id}` }
       : { kind: 'unmanaged' },
     presence: 'present',
     enablement: enabled ? 'enabled' : 'disabled',
