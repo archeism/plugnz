@@ -208,7 +208,7 @@ export async function runUpdate(name?: string, options: UpdateOptions = {}): Pro
 
     let disposition: AddDisposition | undefined;
     try {
-      await host.preflightAdd?.(plugin, resolved);
+      await host.preflightAdd?.(plugin, resolved, { migrateLegacy: true });
       disposition = host.addDisposition?.(plugin);
     }
     catch (error) {
@@ -286,7 +286,7 @@ export async function runUpdate(name?: string, options: UpdateOptions = {}): Pro
         recordMutationStarted = true;
         mutationStarted = true;
       }
-      writerResult = await host.add(plugin, resolved, { dryRun: options.dryRun });
+      writerResult = await host.add(plugin, resolved, { dryRun: options.dryRun, migrateLegacy: true });
       nativeChanged = options.dryRun !== true && writerResult !== 'unchanged';
     } catch (e) {
       findings.push(findingFor(record, e instanceof CompatibilityError && !recordMutationStarted

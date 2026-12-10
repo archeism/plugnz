@@ -75,6 +75,8 @@ export interface AddOptions {
   dryRun?: boolean;
   /** Explicitly replace one selected, proven legacy native install. */
   adoptExisting?: boolean;
+  /** True during `update` of a recorded installation; allows migrating owned legacy layouts. */
+  migrateLegacy?: boolean;
 }
 
 export interface PinOptions {
@@ -145,7 +147,7 @@ export interface HostWriter extends HostReader {
   /** Pure, conservative relation used to select a persisted ID before dynamic identity capture. */
   readonly persistedNativeIdMayAlias?: (persistedNativeId: string, requestedIdentity: string) => boolean;
   /** Optional read-only package/version/compiler validation before durable install intent. */
-  preflightAdd?(plugin: PluginSource, resolved: ResolvedSource): Promise<void>;
+  preflightAdd?(plugin: PluginSource, resolved: ResolvedSource, opts?: AddOptions): Promise<void>;
   /**
    * Adapter-owned ignored-component policy. Evaluated before any ledger or
    * native write: a skipped pair reports no delivery, and ignored components

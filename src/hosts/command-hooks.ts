@@ -3,7 +3,7 @@ import { DEFAULT_HOOK_TIMEOUT_MS, type HookAdapter, type HookConfig, type HookEv
 export interface CommandHookOptions {
   id: string;
   baselineVersion: string;
-  nativeEvents: Record<HookEvent, readonly string[]>;
+  nativeEvents: Partial<Record<HookEvent, readonly string[]>>;
   contextDelivery: string;
   stopOutputSource: string;
   timeoutKey?: string;
@@ -11,14 +11,18 @@ export interface CommandHookOptions {
 
 /** Native command routes share transport; each host supplies its event/effect mapping. */
 export function commandHookAdapter(options: CommandHookOptions): HookAdapter {
+  const sessionEvents = options.nativeEvents['session.start'] ?? [];
+  const toolBeforeEvents = options.nativeEvents['tool.before'] ?? [];
+  const toolAfterEvents = options.nativeEvents['tool.after'] ?? [];
+  const stopEvents = options.nativeEvents['turn.stop'] ?? [];
   return {
     id: options.id,
     baselineVersion: options.baselineVersion,
     capabilities: {
-      'session.start': { nativeEvent: options.nativeEvents['session.start'].join(' / '), context: true, continue: false, delivery: options.contextDelivery },
-      'tool.before': { nativeEvent: options.nativeEvents['tool.before'].join(' / '), context: true, continue: false, delivery: options.contextDelivery },
-      'tool.after': { nativeEvent: options.nativeEvents['tool.after'].join(' / '), context: true, continue: false, delivery: options.contextDelivery },
-      'turn.stop': { nativeEvent: options.nativeEvents['turn.stop'].join(' / '), context: true, continue: true, delivery: 'with explicit continuation only' },
+      'session.start': { nativeEvent: sessionEvents.join(' / '), context: true, continue: false, deny: false, delivery: options.contextDelivery },
+      'tool.before': { nativeEvent: toolBeforeEvents.join(' / '), context: true, continue: false, deny: false, delivery: options.contextDelivery },
+      'tool.after': { nativeEvent: toolAfterEvents.join(' / '), context: true, continue: false, deny: false, delivery: options.contextDelivery },
+      'turn.stop': { nativeEvent: stopEvents.join(' / '), context: true, continue: true, deny: false, delivery: 'with explicit continuation only' },
     },
     emit(config: HookConfig): Record<string, string> {
       const wrapperPath = `hooks/plugnz-${options.id}.mjs`;
@@ -26,7 +30,9 @@ export function commandHookAdapter(options: CommandHookOptions): HookAdapter {
       const eventMap: Record<string, HookEvent> = {};
       for (const [event, handlers] of Object.entries(config.hooks)) {
         if (!handlers?.length) continue;
-        for (const name of options.nativeEvents[event as HookEvent]) {
+        const mapped = options.nativeEvents[event as HookEvent];
+        if (mapped === undefined) throw new Error(`${options.id}: unsupported hook event '${event}'`);
+        for (const name of mapped) {
           eventMap[name] = event as HookEvent;
           // The wrapper awaits sequential handlers; let native timeout cover their budgets.
           const seconds = Math.ceil((handlers.reduce((sum, handler) => sum + (handler.timeoutMs ?? DEFAULT_HOOK_TIMEOUT_MS), 0) + 1_000) / 1_000);

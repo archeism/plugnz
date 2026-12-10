@@ -742,16 +742,16 @@ describe('add', () => {
     });
   });
 
-  test('refuses standalone Pi delivery without writing an install record or skill tree', async () => {
+  test('refuses unsupported Pi commands and unverified Pi versions without writing an install record or skill tree', async () => {
     await withHostEnvAsync('codex', async (home) => {
-      const source = join(home, 'ordinary-source');
-      writeFiles(source, { 'plugin.json': JSON.stringify({ name: 'new-plugin', version: '1.0.0' }), 'skills/demo/SKILL.md': '---\nname: demo\ndescription: demo\n---\nbody\n' });
+      const commandSource = join(home, 'command-source');
+      writeFiles(commandSource, { 'plugin.json': JSON.stringify({ name: 'new-plugin', version: '1.0.0' }), 'commands/run.md': '---\ndescription: run\n---\nbody\n' });
       writeFiles(join(home, '.pi', 'agent'), { 'settings.json': '{}' });
       const output: string[] = [];
       const originalLog = console.log;
       console.log = (value: string) => output.push(value);
       try {
-        expect(await main(['add', source, '--target', 'pi', '--legacy-json'])).toBe(1);
+        expect(await main(['add', commandSource, '--target', 'pi', '--legacy-json'])).toBe(1);
       } finally {
         console.log = originalLog;
       }
@@ -760,7 +760,22 @@ describe('add', () => {
       expect(outcomes[0]?.target).toBe('pi');
       expect(outcomes[0]?.status).toBe('unsupported');
       expect(outcomes[0]?.action).toBe('install');
-      expect(outcomes[0]?.diagnostic).toContain('portable plugnz.hooks.json packages');
+      expect(outcomes[0]?.diagnostic).toContain('commands');
+      expect(readState()).toEqual([]);
+      expect(existsSync(join(home, '.pi', 'agent', 'skills', 'local___new-plugin'))).toBe(false);
+
+      const skillSource = join(home, 'ordinary-source');
+      writeFiles(skillSource, { 'plugin.json': JSON.stringify({ name: 'new-plugin', version: '1.0.0' }), 'skills/demo/SKILL.md': '---\nname: demo\ndescription: demo\n---\nbody\n' });
+      output.length = 0;
+      console.log = (value: string) => output.push(value);
+      try {
+        expect(await main(['add', skillSource, '--target', 'pi', '--legacy-json'])).toBe(1);
+      } finally {
+        console.log = originalLog;
+      }
+      const skillOutcomes = JSON.parse(output.join('')) as Array<{ target: string; status: string; action: string }>;
+      expect(skillOutcomes).toHaveLength(1);
+      expect(skillOutcomes[0]?.status).toBe('unverified');
       expect(readState()).toEqual([]);
       expect(existsSync(join(home, '.pi', 'agent', 'skills', 'local___new-plugin'))).toBe(false);
     });

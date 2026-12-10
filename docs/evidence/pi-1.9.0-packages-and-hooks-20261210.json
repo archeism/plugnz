@@ -1,0 +1,73 @@
+{
+  "date": "2026-12-10",
+  "surface": "isolated plugnz install + real Pi 1.9.0 CLI (pi list, pi mcp list --json, pi --mode rpc with local loopback OpenAI-completions mock server); no real user ~/.pi/agent mutation or external network calls",
+  "package": {
+    "name": "@earendil-works/pi-coding-agent",
+    "version": "1.9.0",
+    "binarySource": "~/.local/share/t3-pi/1.9.0/node_modules/.bin/pi",
+    "testFile": "test/pi-1.9-real-runtime.test.ts"
+  },
+  "fixture": {
+    "components": [
+      "skills/ordinary/SKILL.md",
+      "skills/manual/SKILL.md (disable-model-invocation: true)",
+      ".mcp.json (packaged bare binary probe-mcp-server in node_modules/.bin with toolExposure.ping_probe=direct)",
+      "plugnz.hooks.json (version 2: session.start, prompt.submit[context,deny], tool.before[context,deny], tool.after[context], turn.stop[context,continue])",
+      ".codex-plugin/plugin.json + hooks/codex.json (sibling native hook manifest)",
+      "agents/reviewer.md (ignored and pruned with loud stderr warning)"
+    ]
+  },
+  "verified": {
+    "plugnzInstall": {
+      "settingsRegistration": "settings.json packages array",
+      "packageManifest": "package.json pi.extensions + pi.skills",
+      "agentsWarningAndPrune": true,
+      "siblingNativeHooksIgnoredWhenPortablePresent": true,
+      "executableModePreserved": true
+    },
+    "piList": {
+      "exitCode": 0,
+      "listsOwnedPackagePath": true
+    },
+    "piMcpListCli": {
+      "exitCode": 0,
+      "note": "Pi 1.9.0 shell subcommand `pi mcp list` reads only mcp.json and does not load extensions; session `/mcp` connects pi.registerMcpServer() servers."
+    },
+    "piRpcSession": {
+      "skills": {
+        "discoveredCommands": ["skill:real-probe-manual", "skill:real-probe-ordinary"],
+        "origin": "package",
+        "ordinaryInSystemPrompt": true,
+        "manualExcludedFromSystemPrompt": true
+      },
+      "mcp": {
+        "slashMcpStatus": "probe_mcp: connected, 1 tools",
+        "packagedBareBinaryResolved": true,
+        "directToolExecuted": "mcp__probe_mcp__ping_probe",
+        "structuredContentPreservedAfterToolAfterContext": true
+      },
+      "hooks": {
+        "sessionStartContextDelivered": true,
+        "promptSubmitDenyHandledWithUiNotifyAndZeroLlmCalls": true,
+        "promptSubmitContextDeliveredInSameTurnViaBeforeAgentStart": true,
+        "toolBeforeDenyBlockedWithoutExecutionOrPreContext": true,
+        "toolBeforeContextDelivered": true,
+        "toolAfterContextAppendedPreservingStructuredContent": true,
+        "turnStopContinuedOnceAndSettled": true,
+        "exactLlmRequestCount": 3,
+        "recordedEventSequence": [
+          "session.start",
+          "prompt.submit",
+          "prompt.submit",
+          "tool.before",
+          "tool.before",
+          "tool.before",
+          "tool.after",
+          "tool.after",
+          "turn.stop",
+          "turn.stop"
+        ]
+      }
+    }
+  }
+}

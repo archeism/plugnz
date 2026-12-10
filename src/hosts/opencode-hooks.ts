@@ -10,10 +10,10 @@ export const hookAdapter: HookAdapter = {
   id: 'opencode',
   baselineVersion: '1.19.0',
   capabilities: {
-    'session.start': { nativeEvent: 'experimental.chat.system.transform', context: true, continue: false, delivery: 'Awaited before the first model request; cached per session in the plugin instance and included in its system context.' },
-    'turn.stop': { nativeEvent: 'session.idle', context: false, continue: false, delivery: 'session.idle notification: checks only. Feedback and continuation are unsupported.' },
-    'tool.before': { nativeEvent: 'tool.execute.before', context: true, continue: false, delivery: 'Handler runs before execution; context reaches the next model request with the tool result, or through system context when execution fails.' },
-    'tool.after': { nativeEvent: 'tool.execute.after', context: true, continue: false, delivery: 'Append context to successful native or MCP tool results; preserve existing content and metadata.' },
+    'session.start': { nativeEvent: 'experimental.chat.system.transform', context: true, continue: false, deny: false, delivery: 'Awaited before the first model request; cached per session in the plugin instance and included in its system context.' },
+    'turn.stop': { nativeEvent: 'session.idle', context: false, continue: false, deny: false, delivery: 'session.idle notification: checks only. Feedback and continuation are unsupported.' },
+    'tool.before': { nativeEvent: 'tool.execute.before', context: true, continue: false, deny: false, delivery: 'Handler runs before execution; context reaches the next model request with the tool result, or through system context when execution fails.' },
+    'tool.after': { nativeEvent: 'tool.execute.after', context: true, continue: false, deny: false, delivery: 'Append context to successful native or MCP tool results; preserve existing content and metadata.' },
   },
   emit(config) {
     return {

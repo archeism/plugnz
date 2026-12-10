@@ -15,7 +15,7 @@ export interface NativeHookStore {
   entryFile: string;
   registration(id: string, entry: string): HookRegistration;
 }
-export type NativeHookOwnerKind = 'portable-hooks' | 'portable-agents';
+export type NativeHookOwnerKind = 'portable-hooks' | 'portable-agents' | 'pi-package';
 export interface NativeHookOwner {
   kind: NativeHookOwnerKind;
   schemaVersion: 1;
@@ -58,7 +58,7 @@ export function readHookOwner(root: string): NativeHookOwner | null {
   if (!entryExists(path)) return null;
   if (lstatSync(path).isSymbolicLink()) throw new Error('Native hook ownership marker is redirected: ' + path);
   const value = JSON.parse(readFileSync(path, 'utf8')) as Partial<NativeHookOwner>;
-  if ((value.kind !== 'portable-hooks' && value.kind !== 'portable-agents') || value.schemaVersion !== 1 ||
+  if ((value.kind !== 'portable-hooks' && value.kind !== 'portable-agents' && value.kind !== 'pi-package') || value.schemaVersion !== 1 ||
     typeof value.pluginId !== 'string' || typeof value.source !== 'string' ||
     typeof value.sourceSha !== 'string' || typeof value.fingerprint !== 'string' ||
     (value.payloadFingerprint !== undefined && typeof value.payloadFingerprint !== 'string') ||
