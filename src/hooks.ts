@@ -10,8 +10,8 @@ export const MAX_HOOK_TIMEOUT_MS = 60_000;
 export const MAX_HOOK_OUTPUT_BYTES = 1_048_576;
 
 /** Capabilities this handler may use; absence means no effect in config v2. */
-export interface HookEffects { context?: boolean; continue?: boolean }
-export const HOOK_EFFECTS = ['context', 'continue'] as const;
+export interface HookEffects { context?: boolean; continue?: boolean; deny?: boolean }
+export const HOOK_EFFECTS = ['context', 'continue', 'deny'] as const;
 
 /** Shared comparison used by package admission and explicit compilation. */
 export function hookEffectGap(required: HookEffects | undefined, supported: HookEffects | undefined): {
@@ -48,8 +48,17 @@ export interface HookInput {
 export interface HookResult {
   context?: string;
   continue?: boolean;
+  deny?: string;
 }
-export type HookCapabilities = Record<Exclude<HookEvent, 'prompt.submit'>, { nativeEvent: string; context: boolean; continue: boolean; delivery?: string }> & Partial<Record<'prompt.submit', { nativeEvent: string; context: boolean; continue: boolean; delivery?: string }>>;
+export interface HookEventCapability {
+  nativeEvent: string;
+  context: boolean;
+  continue: boolean;
+  deny?: boolean;
+  delivery?: string;
+}
+export type HookCapabilities = Record<'session.start' | 'turn.stop' | 'tool.before' | 'tool.after', HookEventCapability>
+  & Partial<Record<'prompt.submit', HookEventCapability>>;
 export interface HookAdapter {
   id: string;
   baselineVersion: string;
@@ -104,6 +113,9 @@ export function validateHookConfig(value: unknown): HookConfig {
         }
         requires = { ...effects } as HookEffects;
         if (requires.continue === true && event !== 'turn.stop') throw new Error(label + ': continue is only available at turn.stop');
+        if (requires.deny === true && event !== 'prompt.submit' && event !== 'tool.before') {
+          throw new Error(label + ': deny is only available at prompt.submit or tool.before');
+        }
         if (event === 'turn.stop' && (requires.context === true) !== (requires.continue === true)) {
           throw new Error(label + ': turn.stop requires context:true and continue:true together');
         }
@@ -155,10 +167,9 @@ export function validateHookInput(value: unknown): HookInput {
   if (!isAbsolute(cwd)) throw new Error('Hook input cwd must be absolute');
   const sessionId = optionalText(input['sessionId'], 'Hook input sessionId');
   const reason = optionalText(input['reason'], 'Hook input reason');
-  const prompt = input['prompt'];
-  if (event === 'prompt.submit' ? typeof prompt !== 'string' : prompt !== undefined) {
-    throw new Error('Hook input prompt must be a string on prompt.submit only');
-  }
+  const prompt = optionalText(input['prompt'], 'Hook input prompt');
+  if (event === 'prompt.submit' && prompt === undefined) throw new Error('prompt.submit requires prompt');
+  if (event !== 'prompt.submit' && prompt !== undefined) throw new Error('Hook input prompt is only valid on prompt.submit');
   let tool: HookInput['tool'];
   if (input['tool'] !== undefined) {
     const source = record(input['tool'], 'Hook input tool');
@@ -185,7 +196,7 @@ export function validateHookInput(value: unknown): HookInput {
   return {
     version: 1, event, harness, cwd,
     ...(sessionId === undefined ? {} : { sessionId }), ...(reason === undefined ? {} : { reason }),
-    ...(typeof prompt === 'string' ? { prompt } : {}),
+    ...(prompt === undefined ? {} : { prompt }),
     ...(tool === undefined ? {} : { tool }), ...(stop === undefined ? {} : { stop }),
   };
 }
@@ -193,9 +204,11 @@ export function validateHookInput(value: unknown): HookInput {
 /** Stop has no passive context slot across all targets: context means an explicit continuation. */
 export function validateHookResult(value: unknown, input: HookInput): HookResult {
   const result = record(value, 'Hook result');
-  keys(result, ['context', 'continue'], 'Hook result');
+  const canDeny = input.event === 'prompt.submit' || input.event === 'tool.before';
+  keys(result, canDeny ? ['context', 'continue', 'deny'] : ['context', 'continue'], 'Hook result');
   if (result['context'] !== undefined && typeof result['context'] !== 'string') throw new Error('Hook result context must be a string');
   if (result['continue'] !== undefined && typeof result['continue'] !== 'boolean') throw new Error('Hook result continue must be boolean');
+  const deny = result['deny'] === undefined ? undefined : text(result['deny'], 'Hook result deny');
   const context = result['context'] as string | undefined;
   const shouldContinue = result['continue'] as boolean | undefined;
   const hasContext = context !== undefined && context.trim().length > 0;
@@ -207,7 +220,11 @@ export function validateHookResult(value: unknown, input: HookInput): HookResult
   if (input.event === 'turn.stop' && hasContext && shouldContinue !== true) {
     throw new Error('turn.stop context requires continue:true; return {} to let the turn settle');
   }
-  return { ...(hasContext ? { context } : {}), ...(shouldContinue === undefined ? {} : { continue: shouldContinue }) };
+  return {
+    ...(hasContext ? { context } : {}),
+    ...(shouldContinue === undefined ? {} : { continue: shouldContinue }),
+    ...(deny === undefined ? {} : { deny }),
+  };
 }
 
 /** Commands are argv, never shell code. Every matching handler runs in declaration order. */
@@ -233,7 +250,9 @@ export async function runHooks(configValue: unknown, inputValue: unknown, plugin
       if (config.version === 2) {
         if (result.context !== undefined && handler.requires?.context !== true) throw new Error('undeclared context effect; declare requires.context:true');
         if (result.continue === true && handler.requires?.continue !== true) throw new Error('undeclared continuation effect; declare requires.continue:true');
+        if (result.deny !== undefined && handler.requires?.deny !== true) throw new Error('undeclared deny effect; declare requires.deny:true');
       }
+      if (result.deny !== undefined) return { deny: result.deny };
       if (result.context !== undefined) contexts.push(result.context);
       if (result.continue !== undefined) requestedContinuation = requestedContinuation === true || result.continue;
     } catch (error) {

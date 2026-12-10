@@ -46,6 +46,13 @@ for (const adapter of [claude, codex, zcode]) describe('v' + version + ' ' + ada
     expect(receipt.output).toEqual({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: prompt } });
     expect(Object.keys(JSON.parse(receipt.files['hooks/hooks.json']!).hooks)).toEqual(['UserPromptSubmit']);
   });
+  test('prompt submission rejects unsupported deny visibly instead of dropping it', () => {
+    const receipt = run(adapter, 'prompt.submit', { hook_event_name: 'UserPromptSubmit', prompt: 'hello' }, "{deny:'blocked'}");
+    expect(receipt.processResult.status).toBe(1);
+    expect(receipt.processResult.stdout).toBe('');
+    expect(receipt.processResult.stderr).toContain('plugnz hook:');
+    expect(receipt.processResult.stderr).toContain(version === 1 ? 'does not support deny' : 'undeclared deny');
+  });
   test('pre context does not acquire allow, deny, or replacement fields', () => {
     const receipt = run(adapter, 'tool.before', { hookEventName: 'PreToolUse', toolName: 'Read', toolCallId: 'call-1', toolInput: { path: 'fixture' } }, "{context:input.tool.name+':'+input.tool.id+':'+input.tool.input.path}");
     expect(receipt.processResult.status).toBe(0);

@@ -76,7 +76,7 @@ export const consumerProfiles: readonly ConsumerProfile[] = [
   pending('zcode-desktop', 'Z.ai ZCode desktop plugin route', 'SPEC.md § Compatibility and lifecycle requirements'),
   profile('cursor', 'Cursor local plugin loader', 'docs/hosts/cursor.md', '2026.09.18-9a7762b', active),
   profile('opencode', 'OpenCode native portable-hook plugin loader (standalone skills/commands excluded)', 'docs/hooks.md', '1.19.0', active),
-  profile('pi', 'Pi native portable-hook extension loader (standalone skills/commands excluded)', 'docs/hooks.md', '1.1.0', active),
+  profile('pi', 'Pi native package & portable-hook extension loader (standalone commands excluded)', 'docs/hooks.md', '1.9.0', active),
   pending('gemini-cli', 'Gemini CLI native plugin-extension route', 'SPEC.md § Compatibility and lifecycle requirements (native extension semantics unverified)'),
   excludedStandalone('factory', 'Factory standalone skill route', 'docs/hosts/factory.md'),
   excludedStandalone('grokbot', 'Grok Bot standalone skill route', 'docs/hosts/grokbot.md'),

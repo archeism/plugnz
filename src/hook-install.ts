@@ -5,6 +5,19 @@ import { tmpdir } from 'node:os';
 import { buildHooks, emitHooksToDirectory } from './hook-build';
 import { HOOK_CONFIG_FILE, readHookConfig, type HookAdapter } from './hooks';
 
+/** True when the host's native plugin manifest already declares an authored `hooks` route. */
+export function hasAuthoredNativeHookManifest(pluginRoot: string, manifestRelPath: string): boolean {
+  const path = join(pluginRoot, manifestRelPath);
+  if (!existsSync(path)) return false;
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return false;
+    return (parsed as Record<string, unknown>)['hooks'] !== undefined;
+  } catch {
+    return false;
+  }
+}
+
 /** Exercise the actual compiler before semantic admission or native mutation. */
 export function preflightPortableHooks(adapter: HookAdapter, source: string): void {
   if (readHookConfig(source) === undefined) return;

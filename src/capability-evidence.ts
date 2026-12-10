@@ -204,25 +204,34 @@ export function admitPackageSemanticsFromProfiles(
     && candidate.sourceTypes.includes(request.sourceType)
     && candidate.operations.includes(request.operation)
     && candidate.route === request.route);
-  const portable = (request.operation === 'install' || request.operation === 'update')
+  const sourceOperation = request.operation === 'install' || request.operation === 'update';
+  const portable = sourceOperation
     && request.inventory.hookDeclarations.some(declaration => declaration.form === 'portable-hooks');
-  const native = (request.operation === 'install' || request.operation === 'update')
+  const native = sourceOperation
     && !portable
     && request.inventory.hookDeclarations.some(declaration => declaration.form !== 'portable-hooks');
   const portableSpecialized = candidates.filter(candidate => candidate.packageFormat === 'portable-hooks');
   const nativeSpecialized = candidates.filter(candidate => candidate.packageFormat === 'native-hooks');
+  const nativeOwnSpecialized = sourceOperation
+    ? nativeSpecialized.filter(candidate => {
+        if (candidate.hookPolicy === null) return false;
+        const selectedManifest = candidate.hookPolicy.manifestPrecedence.find(path => request.inventory.manifestPaths.includes(path));
+        return selectedManifest !== undefined
+          && request.inventory.hookDeclarations.some(declaration => declaration.manifestPath === selectedManifest);
+      })
+    : [];
   const ordinary = candidates.filter(candidate => candidate.packageFormat === undefined);
-  const sourceOperation = request.operation === 'install' || request.operation === 'update';
   const portableAgents = sourceOperation && request.inventory.portableAgents === true;
   const agentSpecialized = candidates.filter(candidate => candidate.packageFormat === 'portable-agents');
   const bareAgentSpecialized = agentSpecialized.filter(candidate => candidate.supportsBareAgents === true);
   const bareAgents = sourceOperation && request.inventory.components.agents.length > 0
     && !ordinary.some(candidate => candidate.semantics.agents === 'supported');
   const matching = portableAgents && agentSpecialized.length > 0 ? agentSpecialized
+    : nativeOwnSpecialized.length > 0 ? nativeOwnSpecialized
     : portable && portableSpecialized.length > 0 ? portableSpecialized
     : native && nativeSpecialized.length > 0 ? nativeSpecialized
     : bareAgents && bareAgentSpecialized.length > 0 ? bareAgentSpecialized
-    : request.operation === 'install' || request.operation === 'update' ? ordinary
+    : sourceOperation ? ordinary
     : ordinary.length > 0 ? ordinary
     : portableSpecialized.length > 0 ? portableSpecialized : nativeSpecialized;
   if (matching.length > 1) {
@@ -418,10 +427,16 @@ function unsupportedHookDeclaration(
   if (policy === null) return unverifiedHookProblem('target profile has no evidence for authored hook declaration dialects');
   if (inventory.hookDeclarations.length === 0) return unverifiedHookProblem('authored hook components have no validated declarations');
   const selectedManifest = policy.manifestPrecedence.find((path) => inventory.manifestPaths.includes(path));
-  const hasSelectedHooks = inventory.hookDeclarations.some(declaration => declaration.manifestPath === selectedManifest);
+  const hasSelectedManifestHooks = selectedManifest !== undefined
+    && inventory.hookDeclarations.some(declaration => declaration.manifestPath === selectedManifest);
+  const hasSelectedHooks = hasSelectedManifestHooks
+    || inventory.hookDeclarations.some(declaration =>
+      declaration.manifestPath === null && policy.supportedForms.includes(declaration.form));
   const siblings = hasSelectedHooks ? policy.siblingManifests : undefined;
-  const declarations = inventory.hookDeclarations.filter(({ manifestPath }) =>
-    manifestPath === null || manifestPath === selectedManifest || !siblings?.includes(manifestPath));
+  const declarations = inventory.hookDeclarations.filter(({ manifestPath, source, form }) => {
+    if (form === 'portable-hooks' && hasSelectedManifestHooks && siblings?.includes(source)) return false;
+    return manifestPath === null || manifestPath === selectedManifest || !siblings?.includes(manifestPath);
+  });
   const supportedSources = new Set<string>();
   const problems = declarations.map((declaration) => {
     const problem = hookDeclarationProblem(declaration, selectedManifest, policy);

@@ -2385,12 +2385,12 @@ describe('public lifecycle commands', () => {
       });
       // A genuine retained standalone install exercises the cleanup-only writer;
       // no unsupported new standalone installation is requested.
-      const scope = createDeploymentScopeIdentity({ kind: 'local', locator: source }, { kind: 'pi', instance: 'default' });
-      const installed = join(harness.storePath('pi'), 'skills', 'local___demo');
+      const scope = createDeploymentScopeIdentity({ kind: 'local', locator: source }, { kind: 'opencode', instance: 'default' });
+      const installed = join(harness.home, '.config', 'opencode', '.plgnz', 'packages', 'local___demo');
       const marker = JSON.stringify({ source, pluginId: 'demo@local', fingerprint: 'legacy' });
       harness.writeHome({
-        '.pi/agent/skills/local___demo/.plgnz-install.json': marker,
-        '.pi/agent/skills/local___demo/plugin.json': '{"name":"demo","version":"1.0.0"}\n',
+        '.config/opencode/.plgnz/packages/local___demo/.plgnz-install.json': marker,
+        '.config/opencode/.plgnz/packages/local___demo/plugin.json': '{"name":"demo","version":"1.0.0"}\n',
         'state.json': JSON.stringify({
           version: 2, stateGeneration: 1,
           scopes: [{ ...scope, authority: 'legacy-import', lifecycle: 'active', selectorMode: 'legacy-unknown' }],
@@ -2401,7 +2401,7 @@ describe('public lifecycle commands', () => {
         }),
       });
       rmSync(join(installed, '.plgnz-install.json'));
-      const result = harness.run(['remove', 'demo@local', '--target', 'pi', '--json']);
+      const result = harness.run(['remove', 'demo@local', '--target', 'opencode', '--json']);
       const report = parseLifecycleReport(JSON.parse(result.stdout));
       const state = JSON.parse(bytesToText(result.state.after ?? [])) as {
         activations: Array<{ nativeId: string; ownership: { kind: string }; pending?: { operation: string } }>;
@@ -2415,7 +2415,7 @@ describe('public lifecycle commands', () => {
       expect(state.attempts.some((attempt) => attempt.command === 'remove' && attempt.journal.some((row) => row.state === 'applying'))).toBe(true);
       expect(existsSync(join(installed, 'plugin.json'))).toBe(true);
       writeFileSync(join(installed, '.plgnz-install.json'), marker);
-      const retried = harness.run(['remove', 'demo@local', '--target', 'pi', '--json']);
+      const retried = harness.run(['remove', 'demo@local', '--target', 'opencode', '--json']);
       const retryReport = parseLifecycleReport(JSON.parse(retried.stdout));
       const finalized = JSON.parse(bytesToText(retried.state.after ?? [])) as typeof state;
       expect(retried.exitCode).toBe(0);

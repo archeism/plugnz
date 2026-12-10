@@ -15,6 +15,7 @@ import { portableHookProfile } from './portable-hook-policy';
 import { CompatibilityError } from './compatibility';
 import { fingerprintSourceTree, fingerprintTree } from './fingerprint';
 import type { PortableAgent } from './portable-agents';
+import { isExecutableFile } from './exec';
 import { spawnSync, which } from './runtime';
 import {
   NATIVE_HOOK_MARKER, assertHookPath, hookPackagePath, hookRegistration, readHookOwner,
@@ -22,13 +23,18 @@ import {
   type HookRegistration, type NativeHookOwner, type NativeHookStore,
 } from './native-hook-store';
 
-export function probeHookHostVersion(command: string, override: string): string | undefined {
-  const binary = process.env[override] ?? which(command);
-  if (!binary) return undefined;
+export function probeBinaryVersion(binary: string | null | undefined): string | undefined {
+  if (!binary || !isExecutableFile(binary)) return undefined;
   const result = spawnSync([binary, '--version'], { cwd: tmpdir(), timeout: 10_000 });
   if (result.exitCode !== 0) return undefined;
   const output = Array.from(result.stdout, byte => String.fromCharCode(byte)).join('').trim();
   return /\b(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\b/u.exec(output)?.[1];
+}
+
+export function probeHookHostVersion(command: string, override: string): string | undefined {
+  const explicit = process.env[override];
+  const binary = explicit !== undefined ? explicit : which(command);
+  return probeBinaryVersion(binary);
 }
 
 /**

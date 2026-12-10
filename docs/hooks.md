@@ -63,8 +63,9 @@ Use configuration `version: 2` to declare the context effects each handler may r
 
 | Handler declaration | Contract |
 | --- | --- |
-| No `requires`, or `{}` | Checks only; no nonblank context or continuation result. |
-| `"requires": { "context": true }` | Context may be returned on startup or tool events. |
+| No `requires`, or `{}` | Checks only; no nonblank context, deny, or continuation result. |
+| `"requires": { "context": true }` | Context may be returned on startup, prompt, or tool events. |
+| `"requires": { "deny": true }` | Prompt submission (`prompt.submit`) or tool call (`tool.before`) may be blocked with a nonblank reason string. |
 | `"requires": { "context": true, "continue": true }` at `turn.stop` | Feedback may request one more native pass. |
 
 `false` is equivalent to not declaring that effect. A declaration requires the **ability** to use an effect, not a nonempty result on every invocation: a context-capable handler may always return `{}` when there is nothing to add. Requirements are checked for each handler; one handler cannot borrow another's declaration. In version 2, an undeclared effect is rejected at runtime before it is delivered, even on a capable target. The handler itself has already run, so this is not an operating-system sandbox or a rollback of its side effects.
@@ -89,7 +90,7 @@ This package is supported by the evidenced Claude Code, Codex, OMP, Pi, and ZCod
 
 ### Version 1 compatibility
 
-Existing `version: 1` packages retain their behavior and still reject the new `requires` field. They do not receive static per-handler effect guarantees: the existing native output checks apply when they execute. To migrate, change the configuration version to 2 and add declarations for every effect a handler can return. No handler rewrite is required. The command's **stdin protocol remains `HookInput.version: 1`** and its result remains `{context?, continue?}`; configuration and event-protocol versions are independent.
+Existing `version: 1` packages retain their behavior and still reject the new `requires` field. They do not receive static per-handler effect guarantees: the existing native output checks apply when they execute. To migrate, change the configuration version to 2 and add declarations for every effect a handler can return. No handler rewrite is required. The command's **stdin protocol remains `HookInput.version: 1`** and its result remains `{context?, continue?, deny?}`; configuration and event-protocol versions are independent.
 
 These are capability requirements, not a guarantee that failing context retrieval will stop the harness. Native approval, execution permissions, failure handling, request timing, and subagent scope remain as documented below.
 
@@ -109,7 +110,7 @@ npx plugnz install ./my-hook-package --target claude-code --target pi
 
 `install <source>` uses the same lifecycle as `add <source>`. Compilation happens in the target's staging area before activation. Handlers run when the harness emits their events; installation does not execute them. Updates start from the recorded authored source and compile again. Updating a Pi package preserves an existing extension registration's position and exact settings bytes when its membership is unchanged. Native enablement and hook trust remain native decisions.
 
-Claude Code, Codex, OMP, and ZCode use their native plugin stores. Pi receives an owned extension package registered in its extension settings. OpenCode receives an owned package and a native plugin loader file. The Pi and OpenCode routes support portable hook packages for install, update, and remove; their `sync` route is unsupported. Ordinary standalone skill/command distribution remains excluded.
+Claude Code, Codex, OMP, and ZCode use their native plugin stores. Pi receives an owned Pi Package (`package.json` + `extension.mjs`, plus optional `skills/` and `pi.registerMcpServer(...)` registrations) registered in `settings.json` `"packages"` (see [`docs/hosts/pi.md`](hosts/pi.md)) and supports full lifecycle `sync` / `sync --manifest` / `retire-source` alongside `install`, `update`, and `remove`. OpenCode receives an owned package and a native plugin loader file; OpenCode supports `install`, `update`, and `remove` while its `sync` route remains unsupported.
 
 ### Inspect compatibility without claiming runtime proof
 
@@ -203,6 +204,7 @@ interface HookInput {
 interface HookResult {
   context?: string;
   continue?: boolean;
+  deny?: string;
 }
 ```
 
@@ -212,18 +214,18 @@ Tool handlers execute at the native before/after boundary. Context is consumed b
 
 ### Prompt submission
 
-`prompt.submit` passes the exact string from the native submit hook as `prompt` and may return additional context for the upcoming request. It inherits the native hook's trigger coverage. For example, Claude Code can fire `UserPromptSubmit` on turns it starts on its own. The portable result has no prompt replacement or blocking effect.
+`prompt.submit` passes the exact string from the native submit hook as `prompt` and may return additional context for the upcoming request. On Pi 1.9.0, it also supports `deny` (declared via `requires: { deny: true }`) to block prompt submission with a reason string. It inherits the native hook's trigger coverage. For example, Claude Code can fire `UserPromptSubmit` on turns it starts on its own, while Pi's adapter filters out extension-sourced input. The portable result has no prompt replacement effect.
 
 | Harness | Native boundary |
 | --- | --- |
-| Claude Code, Codex, ZCode CLI | `UserPromptSubmit` exposes the prompt string and supports returning additional context. |
-| Pi | `input` sees raw input and supports handling or transforming it. `before_agent_start` can add a separate context message, after expansion and on the turn-start path. |
+| Claude Code, Codex, ZCode CLI | `UserPromptSubmit` exposes the prompt string and supports returning additional context (`deny` is unsupported on these command-hook adapters). |
+| Pi 1.9.0 | `input` sees raw non-extension input and supports `deny` (UI notify + `handled`); `context` is delivered via `before_agent_start` (or `steer`/`followUp` while streaming). Pi 1.1.0 refuses `prompt.submit` and `deny`. |
 | Oh My Pi | `before_agent_start` can add context during turn preparation. Preparation can rerun if its system prompt changes. |
 | OpenCode | `chat.message` receives resolved parts before persisting the user message. This boundary has structured parts and no separate additional-context return value. |
 
-Plugnz supports the first row for `prompt.submit`. The other three adapters reject packages declaring the event. Mapping their available boundaries would require a contract for resolved prompts and context timing. [Claude Code](https://code.claude.com/docs/en/hooks.md#userpromptsubmit) · [Codex](https://github.com/openai/codex/blob/979011409de0a60b52f179721948e65531d26144/codex-rs/hooks/src/events/user_prompt_submit.rs) · [ZCode](https://github.com/zai-org/ZCode/blob/aac4755666d09fdcd70272fcf063c077a639015f/apps/zcode-cli/packages/contracts/src/hooks/index.ts) · [Pi](https://github.com/earendil-works/pi/blob/abe508e1b89912adde45528136c3221eb69acdd7/packages/coding-agent/src/core/agent-session.ts#L1918-L2110) · [Oh My Pi](https://github.com/can1357/oh-my-pi/blob/v18.8.7/packages/coding-agent/src/session/agent-session.ts#L7635-L7680) · [OpenCode](https://github.com/anomalyco/opencode/blob/733b2c627e5aec39cb33cc22373bdce33053ef2c/packages/opencode/src/session/prompt.ts#L994-L1067)
+Plugnz supports the first two rows for `prompt.submit` (with `deny` supported on Pi 1.9.0 only). Oh My Pi and OpenCode reject packages declaring `prompt.submit`, because mapping their available boundaries would require a contract for resolved prompts and context timing. [Claude Code](https://code.claude.com/docs/en/hooks.md#userpromptsubmit) · [Codex](https://github.com/openai/codex/blob/979011409de0a60b52f179721948e65531d26144/codex-rs/hooks/src/events/user_prompt_submit.rs) · [ZCode](https://github.com/zai-org/ZCode/blob/aac4755666d09fdcd70272fcf063c077a639015f/apps/zcode-cli/packages/contracts/src/hooks/index.ts) · [Pi](https://github.com/earendil-works/pi/blob/abe508e1b89912adde45528136c3221eb69acdd7/packages/coding-agent/src/core/agent-session.ts#L1918-L2110) · [Oh My Pi](https://github.com/can1357/oh-my-pi/blob/v18.8.7/packages/coding-agent/src/session/agent-session.ts#L7635-L7680) · [OpenCode](https://github.com/anomalyco/opencode/blob/733b2c627e5aec39cb33cc22373bdce33053ef2c/packages/opencode/src/session/prompt.ts#L994-L1067)
 
-The native loopback probe checks that the handler sees the exact prompt once and that the first model request includes the hook's context. Claude Code 2.1.246 and ZCode CLI 0.16.9 passed. The Codex 0.166.0 run used an isolated, untrusted hook definition. Codex sent the model request without invoking that hook, so trusted native delivery remains unverified. These probes use a local synthetic provider. [Probe source](../test/native-hook-probe-commands.py)
+The native loopback probe checks that the handler sees the exact prompt once and that the first model request includes the hook's context. Claude Code 2.1.246 and ZCode CLI 0.16.9 passed. The Codex 0.166.0 run used an isolated, untrusted hook definition. Codex sent the model request without invoking that hook, so trusted native delivery remains unverified. Pi 1.9.0 prompt context and deny delivery are verified against the real Pi runtime in `test/pi-1.9-real-runtime.test.ts` (`docs/evidence/pi-1.9.0-packages-and-hooks-20261210.json`). These probes use a local synthetic provider. [Probe source](../test/native-hook-probe-commands.py)
 
 ```sh
 python3 test/native-hook-probe-commands.py claude-code --prompt-submit --worktree "$PWD" --evidence /path/to/evidence
@@ -243,7 +245,7 @@ console.log(JSON.stringify(result));
 
 The portable contract requires nonblank context and `continue: true` together at `turn.stop`. It rejects passive stop context, continuation without feedback, continuation from another event, and a repeated continuation when `stop.active` is already true. This limits the adapter to one feedback continuation per chain. A handler should return `{}` when no further work is needed.
 
-`continue: false` means this handler does not request continuation; it does not veto another handler or native queued work. Input replacement, tool denial, permission changes, and configured subagents are outside this result contract.
+`continue: false` means this handler does not request continuation; it does not veto another handler or native queued work. Input replacement, permission changes, and configured subagents are outside this result contract.
 
 OpenCode supports an asynchronous stop check returning `{}`. Its idle notification cannot deliver stop feedback or hold the current turn open. Returning feedback/continuation there produces a diagnostic. It is not a synchronous completion gate, and process shutdown may interrupt asynchronous checks.
 
@@ -251,14 +253,14 @@ OpenCode supports an asynchronous stop check returning `{}`. Its idle notificati
 
 `plugnz hooks targets` exposes supported configuration versions (`configVersions: [1, 2]`), the native event, baseline version, context/continuation capabilities, and delivery timing from the adapter registry.
 
-| Harness baseline | `session.start` | `tool.before` | `tool.after` | `turn.stop` |
-| --- | --- | --- | --- | --- |
-| Claude Code 2.1.285 | `SessionStart` → additional context | `PreToolUse` → additional context | `PostToolUse`, `PostToolUseFailure` → additional context | `Stop` → block with feedback and continue |
-| Codex 0.161.0 | `SessionStart` → developer context | `PreToolUse` → additional context | `PostToolUse` → additional context on success | `Stop` → block with feedback and continue |
-| OMP 18.8.7 | `session_start` → context-only custom message | `tool_call` → native additional context after the batch | `tool_result` → native additional context after the batch | `session_stop` → native continuation with context |
-| Pi 1.1.0 | `session_start` → context-only custom message | `tool_call` → queued custom message after the batch | `tool_result` → appended text; original structured content preserved | `agent_before_settle` → message draft plus native continuation |
-| OpenCode 1.19.0 | `experimental.chat.system.transform` → per-session startup context | `tool.execute.before` → context delivered with the result or next request | `tool.execute.after` → append to built-in or MCP result on success | `session.idle` → asynchronous check only |
-| ZCode CLI 0.16.9 | `SessionStart` → additional context | `PreToolUse` → context appended with tool results | `PostToolUse`, `PostToolUseFailure` → additional context | `Stop` → native continuation with context |
+| Harness baseline | `session.start` | `prompt.submit` | `tool.before` | `tool.after` | `turn.stop` |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code 2.1.285 | `SessionStart` → additional context | `UserPromptSubmit` → additional context | `PreToolUse` → additional context | `PostToolUse`, `PostToolUseFailure` → additional context | `Stop` → block with feedback and continue |
+| Codex 0.161.0 | `SessionStart` → developer context | `UserPromptSubmit` → additional context | `PreToolUse` → additional context | `PostToolUse` → additional context on success | `Stop` → block with feedback and continue |
+| OMP 18.8.7 | `session_start` → context-only custom message | unsupported | `tool_call` → native additional context after the batch | `tool_result` → native additional context after the batch | `session_stop` → native continuation with context |
+| Pi 1.9.0 | `session_start` → context-only custom message | `input` → `before_agent_start` custom message (or steer/followUp while streaming); `deny` → UI notify + `handled` | `tool_call` → queued custom message after the batch; `deny` → `{ block: true, reason }` | `tool_result` → appended text; original structured content preserved | `agent_before_settle` → message draft plus native continuation |
+| OpenCode 1.19.0 | `experimental.chat.system.transform` → per-session startup context | unsupported | `tool.execute.before` → context delivered with the result or next request | `tool.execute.after` → append to built-in or MCP result on success | `session.idle` → asynchronous check only |
+| ZCode CLI 0.16.9 | `SessionStart` → additional context | `UserPromptSubmit` → additional context | `PreToolUse` → context appended with tool results | `PostToolUse`, `PostToolUseFailure` → additional context | `Stop` → native continuation with context |
 
 These are explicit implementation baselines, not a promise that every earlier/later version or desktop surface has identical behavior. Native hooks that are skipped by the harness cannot be manufactured by this layer. In Claude Code, `EndConversation` bypasses pre/post tool hooks. Hook propagation into subagents remains a native harness policy; this layer does not promise identical child-agent scope.
 

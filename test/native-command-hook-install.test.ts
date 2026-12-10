@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { parseLifecycleReport } from '../src/lifecycle-report';
 import { withLifecycleCliHarness } from './lifecycle-cli-harness';
+import { nativeFixture as zcodeNativeFixture } from './fixtures/historical-plugnz-75d/runtime';
 
 const metadata = { name: 'demo', version: '1.0.0', description: 'Native hook fixture' };
 const codexManifest = { ...metadata, skills: './skills/', hooks: './hooks/codex.json', mcpServers: './mcp.json' };
@@ -80,5 +81,163 @@ test('Codex refuses foreign-only hooks, an unsupported own handler and conflicti
       expect(reasons.map(reason => reason?.diagnostic).join(' ')).toContain(diagnostic);
       expect(existsSync(join(harness.storePath('codex'), 'plugins/cache/local/demo'))).toBe(false);
     }
+  });
+});
+
+const portableHooksV2 = JSON.stringify({
+  version: 2,
+  hooks: {
+    'session.start': [{ command: ['node', '${PLUGIN_ROOT}/hooks/board.mjs', 'portable'], timeoutMs: 8000, requires: { context: true } }],
+    'prompt.submit': [{ command: ['node', '${PLUGIN_ROOT}/hooks/board.mjs', 'portable'], timeoutMs: 8000, requires: { context: true, deny: true } }],
+    'tool.before': [{ tools: ['mcp__demo__reply'], command: ['node', '${PLUGIN_ROOT}/hooks/board.mjs', 'portable'], timeoutMs: 8000, requires: { deny: true } }],
+    'tool.after': [{ command: ['node', '${PLUGIN_ROOT}/hooks/board.mjs', 'portable'], timeoutMs: 8000, requires: { context: true } }],
+  },
+});
+
+const multiHarnessOmakaseFixture = {
+  'plugin.json': JSON.stringify({
+    $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+    ...metadata,
+    license: 'Apache-2.0',
+    homepage: 'https://example.invalid/demo',
+    repository: 'https://example.invalid/demo.git',
+    keywords: ['demo', 'mcp'],
+  }),
+  '.codex-plugin/plugin.json': JSON.stringify(codexManifest),
+  '.claude-plugin/plugin.json': JSON.stringify(claudeManifest),
+  '.zcode-plugin/plugin.json': JSON.stringify({ ...metadata, skills: './skills/', hooks: './hooks/zcode.json' }),
+  'hooks/codex.json': JSON.stringify({
+    hooks: {
+      UserPromptSubmit: command,
+      PostToolUse: command,
+      PreToolUse: [{ matcher: '^mcp__demo__reply$', hooks: [{ type: 'command', command: 'true', timeout: 8 }] }],
+      SessionStart: command,
+    },
+  }),
+  'hooks/claude.json': JSON.stringify({
+    hooks: {
+      UserPromptSubmit: command,
+      PostToolUse: command,
+      PreToolUse: [{ matcher: '^mcp__demo__reply$', hooks: [{ type: 'command', command: 'true', timeout: 8 }] }],
+      SessionStart: command,
+    },
+  }),
+  'hooks/zcode.json': JSON.stringify({
+    hooks: {
+      UserPromptSubmit: command,
+      PostToolUse: command,
+      PreToolUse: [{ matcher: '^mcp__demo__reply$', hooks: [{ type: 'command', command: 'true', timeout: 8 }] }],
+      SessionStart: command,
+    },
+  }),
+  'hooks/board.mjs': 'console.log("{}");\n',
+  'plugnz.hooks.json': portableHooksV2,
+  'skills/demo/SKILL.md': '---\nname: demo\ndescription: Demo skill\n---\nHello\n',
+  '.mcp.json': JSON.stringify({ mcpServers: { demo: { type: 'stdio', command: 'demo-client', args: [] } } }),
+  'mcp.json': JSON.stringify({ mcpServers: { demo: { type: 'stdio', command: 'demo-client', args: [] } } }),
+};
+
+for (const [target, binary, version] of [
+  ['codex', 'codex', 'codex-cli 0.166.0'],
+  ['claude-code', 'claude', '2.1.246 (Claude Code)'],
+] as const) {
+  test(`sync --manifest preserves native ${target} hooks alongside v2 plugnz.hooks.json (prompt.submit + deny)`, async () => {
+    await withLifecycleCliHarness(harness => {
+      harness.fakeNative(binary, Array.from({ length: 30 }, () => ({ args: ['--version'], stdout: version + '\n' })));
+      const source = harness.source('multi-harness-omakase', multiHarnessOmakaseFixture);
+      const manifestFile = join(harness.root, `${target}-manifest.json`);
+      writeFileSync(manifestFile, JSON.stringify({
+        schemaVersion: 1,
+        entries: [{
+          operation: 'sync',
+          source: { kind: 'local', locator: source },
+          target: { kind: target, instance: 'default' },
+          selectors: [{ package: 'demo', adoptExisting: false }],
+        }],
+      }));
+
+      const dry = harness.run(['sync', '--manifest', manifestFile, '--dry-run', '--json']);
+      expect(dry.exitCode).toBe(0);
+      expect(parseLifecycleReport(JSON.parse(dry.stdout)).outcomes[0]?.action).toBe('install');
+
+      const applied = harness.run(['sync', '--manifest', manifestFile, '--json']);
+      expect(applied.exitCode).toBe(0);
+      const appliedReport = parseLifecycleReport(JSON.parse(applied.stdout));
+      expect(appliedReport.summary.result).toBe('converged');
+      expect(appliedReport.outcomes[0]?.action).toBe('install');
+
+      const cache = join(harness.storePath(target), 'plugins/cache/local/demo/1.0.0');
+      const manifestRel = target === 'codex' ? '.codex-plugin/plugin.json' : '.claude-plugin/plugin.json';
+      const hooksRel = target === 'codex' ? 'hooks/codex.json' : 'hooks/claude.json';
+      expect(JSON.parse(readFileSync(join(cache, manifestRel), 'utf8')).hooks).toBe(`./${hooksRel}`);
+      expect(readFileSync(join(cache, hooksRel), 'utf8')).toBe(multiHarnessOmakaseFixture[hooksRel]);
+      expect(existsSync(join(cache, 'hooks/hooks.json'))).toBe(false);
+      expect(existsSync(join(cache, `hooks/plugnz-${target}.mjs`))).toBe(false);
+      expect(existsSync(join(cache, 'hook-runtime.mjs'))).toBe(false);
+
+      const readback = harness.run(['sync', '--manifest', manifestFile, '--dry-run', '--json']);
+      expect(readback.exitCode).toBe(0);
+      const readbackReport = parseLifecycleReport(JSON.parse(readback.stdout));
+      expect(readbackReport.summary.changed).toBe(false);
+      expect(readbackReport.outcomes[0]?.action).toBe('unchanged');
+    });
+  }, 20_000);
+}
+
+test('sync --manifest preserves native ZCode hooks alongside v2 plugnz.hooks.json (prompt.submit + deny)', async () => {
+  await withLifecycleCliHarness(harness => {
+    const zcodeBin = zcodeNativeFixture(harness.home);
+    const zcodeSource = harness.source('multi-harness-zcode', {
+      'plugin.json': JSON.stringify(metadata),
+      '.zcode-plugin/plugin.json': JSON.stringify({ ...metadata, hooks: './hooks/hooks.json' }),
+      '.codex-plugin/plugin.json': JSON.stringify({ ...metadata, hooks: './hooks/codex.json' }),
+      '.claude-plugin/plugin.json': JSON.stringify({ ...metadata, hooks: './hooks/claude.json' }),
+      'hooks/hooks.json': JSON.stringify({ hooks: { UserPromptSubmit: command, PostToolUse: command, Stop: command } }),
+      'hooks/codex.json': JSON.stringify({ hooks: { UserPromptSubmit: command } }),
+      'hooks/claude.json': JSON.stringify({ hooks: { SessionStart: command } }),
+      'hooks/board.mjs': 'console.log("{}");\n',
+      'plugnz.hooks.json': portableHooksV2,
+    });
+    const manifestFile = join(harness.root, 'zcode-manifest.json');
+    writeFileSync(manifestFile, JSON.stringify({
+      schemaVersion: 1,
+      entries: [{
+        operation: 'sync',
+        source: { kind: 'local', locator: zcodeSource },
+        target: { kind: 'zcode-cli', instance: 'default' },
+        selectors: [{ package: 'demo', adoptExisting: false }],
+      }],
+    }));
+    const env = { OPEN_PLUGIN_ZCODE_CLI_BIN: zcodeBin };
+    const applied = harness.run(['sync', '--manifest', manifestFile, '--json'], { env });
+    expect(applied.exitCode).toBe(0);
+    const appliedReport = parseLifecycleReport(JSON.parse(applied.stdout));
+    expect(appliedReport.summary.result).toBe('converged');
+    expect(appliedReport.outcomes[0]?.action).toBe('install');
+
+    const registry = JSON.parse(readFileSync(join(harness.storePath('zcode-cli'), 'plugins/installed_plugins.json'), 'utf8'));
+    const installPath = registry.plugins[0].installPath as string;
+    expect(JSON.parse(readFileSync(join(installPath, 'hooks/hooks.json'), 'utf8'))).toEqual({
+      hooks: { UserPromptSubmit: command, PostToolUse: command, Stop: command },
+    });
+    expect(existsSync(join(installPath, 'hooks/plugnz-zcode-cli.mjs'))).toBe(false);
+    expect(existsSync(join(installPath, 'hook-runtime.mjs'))).toBe(false);
+
+    const readback = harness.run(['sync', '--manifest', manifestFile, '--dry-run', '--json'], { env });
+    expect(readback.exitCode).toBe(0);
+    expect(parseLifecycleReport(JSON.parse(readback.stdout)).outcomes[0]?.action).toBe('unchanged');
+  });
+}, 20_000);
+
+test('Codex refuses v2 portable hooks when its own native hook manifest is absent', async () => {
+  await withLifecycleCliHarness(harness => {
+    harness.fakeNative('codex', Array.from({ length: 15 }, () => ({ args: ['--version'], stdout: 'codex-cli 0.166.0\n' })));
+    const source = harness.source('no-own-codex-hooks', {
+      ...multiHarnessOmakaseFixture,
+      '.codex-plugin/plugin.json': JSON.stringify({ ...metadata, skills: './skills/', mcpServers: './mcp.json' }),
+    });
+    const result = harness.run(['sync', source, '--target', 'codex', '--json']);
+    expect(result.exitCode).toBe(1);
+    expect(existsSync(join(harness.storePath('codex'), 'plugins/cache/local/demo'))).toBe(false);
   });
 });

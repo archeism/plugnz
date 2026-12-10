@@ -1,7 +1,7 @@
 import { nativeCommandHookProfile } from './native-command-hook-profile';
 import { hookAdapter as portableHookAdapter } from './codex-hooks';
 import { portableHookProfile } from '../portable-hook-policy';
-import { compilePortableHooksInStage, preflightPortableHooks } from '../hook-install';
+import { compilePortableHooksInStage, hasAuthoredNativeHookManifest, preflightPortableHooks } from '../hook-install';
 /**
  * codex host writer — add/pin/remove for the store documented in
  * docs/hosts/codex.md.
@@ -622,7 +622,7 @@ const OH_MY_AI_INSTALL_SEMANTICS = ['ordinary-skills', 'mcp', 'resources', 'auto
 const codexNativeCommandHooks = nativeCommandHookProfile({
   host: 'codex', version: '0.166.0', manifest: '.codex-plugin/plugin.json',
   siblings: ['.claude-plugin/plugin.json', '.zcode-plugin/plugin.json'],
-  events: ['UserPromptSubmit', 'PostToolUse', 'PreToolUse'],
+  events: ['UserPromptSubmit', 'PostToolUse', 'PreToolUse', 'SessionStart'],
 });
 
 export const codexEvidenceProfiles: readonly CapabilityEvidenceProfile[] = [
@@ -744,7 +744,9 @@ function stageCodexActivation(request: Parameters<LifecycleHostDefinition['stage
   if (!validVersionSegment(version)) throw new Error(`unsafe Codex plugin version: ${version}`);
   ensureNativeManifest(stagingRoot, request.snapshot.packageName, version);
   if (hooks) selectNativeHookManifest(stagingRoot);
-  compilePortableHooksInStage(portableHookAdapter, stagingRoot, { retainCanonicalIdentity: true });
+  if (!hooks && !hasAuthoredNativeHookManifest(stagingRoot, '.codex-plugin/plugin.json')) {
+    compilePortableHooksInStage(portableHookAdapter, stagingRoot, { retainCanonicalIdentity: true });
+  }
   validateStage(stagingRoot);
   const source = request.snapshot.nativeGit?.locator ?? `scope:${request.snapshot.scopeId}`;
   writeFileSync(join(stagingRoot, OWNERSHIP), JSON.stringify({
@@ -1652,7 +1654,9 @@ function installationRecord(plugin: InstalledPlugin): TargetInstallationData {
 }
 
 function nativeProjection(request: NativeProjectionRequest): NativeProjectionData {
-  if ('snapshot' in request) preflightPortableHooks(portableHookAdapter, request.snapshot.packageRoot);
+  if ('snapshot' in request && !hasAuthoredNativeHookManifest(request.snapshot.packageRoot, '.codex-plugin/plugin.json')) {
+    preflightPortableHooks(portableHookAdapter, request.snapshot.packageRoot);
+  }
   if ('snapshot' in request) {
     const installed = request.targetObservation.installations.find(row => row.nativeId === request.snapshot.nativeId);
     const destination = cacheDestination(request.snapshot.nativeId, pluginVersion(request.snapshot.packageRoot));
