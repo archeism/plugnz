@@ -16,7 +16,7 @@ import { codex, codexTargetProfile } from './codex';
 import { kimi, kimiTargetProfile } from './kimi';
 import { cursor, cursorTargetProfile } from './cursor';
 import { omp, ompTargetProfile } from './omp';
-import { pi } from './pi';
+import { pi, piTargetProfile } from './pi';
 import { dcode, dcodeTargetProfile } from './dcode';
 import { opencode } from './opencode';
 import { grok, grokTargetProfile } from './grok';
@@ -33,6 +33,7 @@ export const targetProfiles = [
   kimiTargetProfile,
   cursorTargetProfile,
   ompTargetProfile,
+  piTargetProfile,
   dcodeTargetProfile,
   grokTargetProfile,
   zcodeCliTargetProfile,

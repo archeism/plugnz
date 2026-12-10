@@ -10,6 +10,7 @@ import { createGrokLifecycleAdapter, grokWriter } from './hosts/grok-writer';
 import { hermesLifecycle, hermesWriter } from './hosts/hermes-writer';
 import { kimiLifecycle, kimiWriter, samePhysicalKimiNativeIdentity } from './hosts/kimi-writer';
 import { ompLifecycle, ompWriter } from './hosts/omp-writer';
+import { piHookWriter, piLifecycle } from './hosts/pi-hook-writer';
 import { zcodeCliLifecycle, zcodeCliWriter } from './hosts/zcode-cli-writer';
 import { openclawLifecycle, openclawWriter } from './hosts/openclaw-writer';
 
@@ -36,6 +37,7 @@ export const lifecyclePlannerHostKinds = [
   'kimi',
   'cursor',
   'omp',
+  'pi',
   'hermes',
   'grok',
   'zcode-cli',
@@ -51,6 +53,7 @@ export function createLifecyclePlannerHosts(): readonly PlannerHost[] {
     { ...plannerHost('kimi', createLifecycleHostAdapter(kimiLifecycle), kimiWriter.plannedNativeId, undefined, kimiWriter.addDisposition), samePhysicalNativeIdentity: samePhysicalKimiNativeIdentity },
     { ...plannerHost('cursor', cursorManagedLifecycle, cursorWriter.plannedNativeId, announceCursorDryRun, cursorWriter.addDisposition), proveLegacyAdoption: proveCursorSelectedLegacyAdoption },
     plannerHost('omp', ompLifecycle, ompWriter.plannedNativeId),
+    plannerHost('pi', piLifecycle, piHookWriter.plannedNativeId, undefined, piHookWriter.addDisposition),
     plannerHost('hermes', hermesLifecycle, hermesWriter.plannedNativeId),
     plannerHost('grok', createGrokLifecycleAdapter(), grokWriter.plannedNativeId),
     plannerHost('zcode-cli', zcodeCliLifecycle, zcodeCliWriter.plannedNativeId),

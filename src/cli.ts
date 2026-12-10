@@ -1439,10 +1439,11 @@ async function runRecordedLifecycleUpdate(flags: VerbFlags, state: LifecycleStat
     now: new Date().toISOString(),
     command: 'update',
   });
-  return parseLifecycleReport({
+  const report = parseLifecycleReport({
     ...executed.report,
     command: { ...executed.report.command, name: 'update' },
   });
+  return parseLifecycleReport({ ...report, verification: installationVerification(report) });
 }
 
 function emitAddReport(report: LifecycleReport, mode: MutationOutputMode): number {

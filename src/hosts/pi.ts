@@ -11,7 +11,10 @@ import {
   readHookOwner,
   type NativeHookStore,
 } from '../native-hook-store';
+import { singleInstanceTargetProfile } from '../target-profile';
 import { collectPiPackageMcpEntries } from './pi-mcp';
+
+export const piTargetProfile = singleInstanceTargetProfile('pi');
 
 const MARKER = '.plgnz-install.json';
 
@@ -158,6 +161,16 @@ export function piSettingsHasExtension(doc: Record<string, unknown>, entry: stri
   return extensions?.includes(entry) ?? false;
 }
 
+function readPiPackageVersion(path: string): string | undefined {
+  const pkgFile = join(path, 'package.json');
+  if (!existsSync(pkgFile)) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(pkgFile, 'utf8'));
+    if (isRecord(parsed) && typeof parsed['version'] === 'string' && parsed['version'].length > 0) return parsed['version'];
+  } catch { /* ignore malformed package.json during read-only version read */ }
+  return undefined;
+}
+
 function listOwnedPiPackages(): InstalledPlugin[] {
   const dir = piPackagesDir();
   assertPiPath(dir);
@@ -172,12 +185,13 @@ function listOwnedPiPackages(): InstalledPlugin[] {
     if (owner === null) return [];
     if (piPackagePath(owner.pluginId) !== path) throw new Error('Native Pi package identity does not match its owned slot');
     const at = owner.pluginId.indexOf('@');
+    const version = readPiPackageVersion(path);
     return [{
       id: owner.pluginId,
       name: at === -1 ? owner.pluginId : owner.pluginId.slice(0, at),
       ...(at === -1 ? {} : { marketplace: owner.pluginId.slice(at + 1) }),
+      ...(version === undefined ? {} : { version }),
       path,
-      contentRoots: { package: path },
       sha: owner.sourceSha,
       enabled: piSettingsHasPackage(doc, path),
     }];

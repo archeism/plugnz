@@ -1,4 +1,5 @@
 import { createCapabilityEvidenceProfile, type CapabilityEvidenceProfile } from '../capability-evidence';
+import { HOOK_CONFIG_FILE } from '../hooks';
 import { PACKAGE_SEMANTICS, type PackageSemantic } from '../semantic-inventory';
 
 const supported = new Set<PackageSemantic>([
@@ -24,7 +25,7 @@ export function nativeCommandHookProfile(options: {
       [key, supported.has(key) ? 'supported' : 'unsupported'])) as CapabilityEvidenceProfile['semantics'],
     hookPolicy: {
       manifestPrecedence: [options.manifest],
-      siblingManifests: options.siblings,
+      siblingManifests: [...new Set([...options.siblings, HOOK_CONFIG_FILE])],
       supportedForms: ['manifest-file'],
       supportedEvents: options.events,
       supportedHandlerTypes: ['command'],

@@ -5,7 +5,10 @@
 On Pi 1.9.0 (`@earendil-works/pi-coding-agent@1.9.0`), `plugnz` compiles any
 non-empty combination of `{skills, mcp, portableHooks}` into one owned Pi
 Package directory under `~/.pi/agent/.plgnz/packages/<sha256-32>` and registers
-that directory in `~/.pi/agent/settings.json` under `"packages"`.
+that directory in `~/.pi/agent/settings.json` under `"packages"`. Pi is wired
+into the authoritative lifecycle SPI (`piTargetProfile` / `piLifecycle`),
+supporting `sync`, `sync --manifest`, `--dry-run`, converged readback, updates,
+omission pruning, source-free `retire-source`, `remove`, `list`, and `doctor`.
 
 Pi root resolution checks `OPEN_PLUGIN_PI_ROOT`, then `PI_CODING_AGENT_DIR`
 (when `OPEN_PLUGIN_HOME` is unset), then `OPEN_PLUGIN_HOME/.pi/agent`, then
