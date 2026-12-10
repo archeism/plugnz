@@ -42,6 +42,16 @@ export function cursorRoot(): string {
   return process.env['OPEN_PLUGIN_CURSOR_ROOT'] ?? join(homeRoot(), '.cursor');
 }
 
+/** `~/.gemini/config` — Antigravity root: `plugins/` + `mcp_config.json`. */
+export function antigravityRoot(): string {
+  return process.env['OPEN_PLUGIN_ANTIGRAVITY_ROOT'] ?? join(homeRoot(), '.gemini', 'config');
+}
+
+/** `~/.gemini/antigravity` — Antigravity runtime/builtin directory. */
+export function antigravityDataDir(): string {
+  return join(homeRoot(), '.gemini', 'antigravity');
+}
+
 /** `~/.omp` — omp home: its own plugin store under `plugins/` (AGENTS.md hosts list). */
 export function ompRoot(): string {
   return process.env['OPEN_PLUGIN_OMP_ROOT'] ?? join(homeRoot(), '.omp');

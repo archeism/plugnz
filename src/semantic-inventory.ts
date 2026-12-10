@@ -91,6 +91,7 @@ export interface AutoUpdateDeclaration {
 
 export type HookDeclarationForm =
   | 'portable-hooks'
+  | 'antigravity-hooks'
   | 'default-file'
   | 'manifest-file'
   | 'manifest-directory'
@@ -186,7 +187,7 @@ export function inventoryPackageSemantics(
     .filter(({ kind }) => kind === 'agent')
     .map(({ path }) => path)
     .sort();
-  const mcp: string[] = files.filter((path) => path === '.mcp.json' || path === 'mcp.json');
+  const mcp: string[] = files.filter((path) => path === '.mcp.json' || path === 'mcp.json' || path === 'mcp_config.json');
   const sidecars = new Set(skills.map((path) => `${dirname(path)}/agents/openai.yaml`));
   const manifests = readSemanticManifests(plugin.dir);
   const hookInventory = inventoryHooks(plugin.dir, files, manifests);
@@ -555,6 +556,14 @@ function inventoryHooks(
     }
   }
 
+  if (files.includes('hooks.json') && !configPaths.has('hooks.json')) {
+    const value = parseJsonObject(join(root, 'hooks.json'), 'hook configuration hooks.json');
+    const observation = validateAntigravityHookDocument(value, 'hook configuration hooks.json');
+    configPaths.add('hooks.json');
+    components.add('hooks.json');
+    declarations.push({ source: 'hooks.json', manifestPath: null, form: 'antigravity-hooks', ...observation });
+  }
+
   return {
     components: [...components].sort(),
     configPaths,
@@ -589,6 +598,98 @@ function declaredHookPath(root: string, declaration: string): { path: string; di
 }
 
 type HookObservation = Pick<HookDeclaration, 'events' | 'handlerTypes' | 'groups' | 'handlerFacets'>;
+
+const ANTIGRAVITY_GROUPED_HOOK_EVENTS = new Set(['PreToolUse', 'PostToolUse']);
+const ANTIGRAVITY_FLAT_HOOK_EVENTS = new Set(['SessionStart', 'PreInvocation', 'PostInvocation', 'Stop']);
+
+function validateAntigravityHookDocument(
+  value: Record<string, unknown>,
+  label: string,
+): HookObservation {
+  const events = new Set<string>();
+  const handlerTypes = new Set<string>();
+  const groupDeclarations: HookGroupDeclaration[] = [];
+  const handlerFacets = new Set<HookHandlerFacet>();
+
+  for (const [hookName, rawSpec] of Object.entries(value)) {
+    if (hookName.trim() === '' || !isRecord(rawSpec)) {
+      invalid(`${label} entry '${hookName}' must be a non-empty named hook object`);
+    }
+    for (const [field, fieldValue] of Object.entries(rawSpec)) {
+      if (field === 'enabled') {
+        if (typeof fieldValue !== 'boolean') invalid(`${label} entry '${hookName}' enabled must be a boolean`);
+        continue;
+      }
+      if (!ANTIGRAVITY_GROUPED_HOOK_EVENTS.has(field) && !ANTIGRAVITY_FLAT_HOOK_EVENTS.has(field)) {
+        invalid(`${label} entry '${hookName}' has unsupported field '${field}'`);
+      }
+      if (!Array.isArray(fieldValue)) invalid(`${label} entry '${hookName}' event '${field}' must be an array`);
+      events.add(field);
+      if (ANTIGRAVITY_GROUPED_HOOK_EVENTS.has(field)) {
+        for (const group of fieldValue) {
+          if (!isRecord(group) || !Array.isArray(group['hooks']) || group['hooks'].length === 0) {
+            invalid(`${label} entry '${hookName}' event '${field}' groups must declare a non-empty hooks array`);
+          }
+          if (group['matcher'] !== undefined && typeof group['matcher'] !== 'string') {
+            invalid(`${label} entry '${hookName}' event '${field}' matcher must be a string`);
+          }
+          const matcher = typeof group['matcher'] === 'string' && group['matcher'] !== '' ? group['matcher'] : null;
+          const groupTypes = new Set<string>();
+          const groupFacets = new Set<HookHandlerFacet>();
+          for (const rawHandler of group['hooks']) {
+            if (!isRecord(rawHandler)) invalid(`${label} entry '${hookName}' event '${field}' handler must be an object`);
+            const normalized = rawHandler['type'] === undefined ? { ...rawHandler, type: 'command' } : rawHandler;
+            validateHookHandler(normalized, `${label} entry '${hookName}' event '${field}' handler`);
+            const type = normalized['type'] as string;
+            handlerTypes.add(type);
+            groupTypes.add(type);
+            for (const facet of hookHandlerFacets(normalized)) {
+              handlerFacets.add(facet);
+              groupFacets.add(facet);
+            }
+          }
+          groupDeclarations.push({
+            event: field,
+            matcher,
+            matcherKind: hookMatcherKind(matcher),
+            handlerTypes: [...groupTypes].sort(),
+            handlerFacets: [...groupFacets].sort(),
+          });
+        }
+      } else {
+        const groupTypes = new Set<string>();
+        const groupFacets = new Set<HookHandlerFacet>();
+        for (const rawHandler of fieldValue) {
+          if (!isRecord(rawHandler)) invalid(`${label} entry '${hookName}' event '${field}' handler must be an object`);
+          const normalized = rawHandler['type'] === undefined ? { ...rawHandler, type: 'command' } : rawHandler;
+          validateHookHandler(normalized, `${label} entry '${hookName}' event '${field}' handler`);
+          const type = normalized['type'] as string;
+          handlerTypes.add(type);
+          groupTypes.add(type);
+          for (const facet of hookHandlerFacets(normalized)) {
+            handlerFacets.add(facet);
+            groupFacets.add(facet);
+          }
+        }
+        if (fieldValue.length > 0) {
+          groupDeclarations.push({
+            event: field,
+            matcher: null,
+            matcherKind: 'all',
+            handlerTypes: [...groupTypes].sort(),
+            handlerFacets: [...groupFacets].sort(),
+          });
+        }
+      }
+    }
+  }
+  return {
+    events: [...events].sort(),
+    handlerTypes: [...handlerTypes].sort(),
+    groups: groupDeclarations,
+    handlerFacets: [...handlerFacets].sort(),
+  };
+}
 
 function validateHookEventMap(
   value: unknown,

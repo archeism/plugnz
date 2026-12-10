@@ -84,7 +84,7 @@ import { piWriter } from './pi-writer';
 declare const TextDecoder: { new (): { decode(input: Uint8Array): string } };
 
 const AGENTS = 'agents';
-const SIBLING_HOOK_MANIFESTS = ['.claude-plugin/plugin.json', '.codex-plugin/plugin.json', '.zcode-plugin/plugin.json'] as const;
+const SIBLING_HOOK_MANIFESTS = ['.claude-plugin/plugin.json', '.codex-plugin/plugin.json', '.zcode-plugin/plugin.json', 'hooks.json'] as const;
 const OPENING_FRONTMATTER_RE = /^(\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)([\s\S]*)$/u;
 
 const pi110Supported = new Set<PackageSemantic>([
