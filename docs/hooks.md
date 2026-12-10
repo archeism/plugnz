@@ -63,8 +63,9 @@ Use configuration `version: 2` to declare the context effects each handler may r
 
 | Handler declaration | Contract |
 | --- | --- |
-| No `requires`, or `{}` | Checks only; no nonblank context or continuation result. |
-| `"requires": { "context": true }` | Context may be returned on startup or tool events. |
+| No `requires`, or `{}` | Checks only; no nonblank context, deny, or continuation result. |
+| `"requires": { "context": true }` | Context may be returned on startup, prompt, or tool events. |
+| `"requires": { "deny": true }` | Prompt submission (`prompt.submit`) or tool call (`tool.before`) may be blocked with a nonblank reason string. |
 | `"requires": { "context": true, "continue": true }` at `turn.stop` | Feedback may request one more native pass. |
 
 `false` is equivalent to not declaring that effect. A declaration requires the **ability** to use an effect, not a nonempty result on every invocation: a context-capable handler may always return `{}` when there is nothing to add. Requirements are checked for each handler; one handler cannot borrow another's declaration. In version 2, an undeclared effect is rejected at runtime before it is delivered, even on a capable target. The handler itself has already run, so this is not an operating-system sandbox or a rollback of its side effects.
@@ -109,7 +110,7 @@ npx plugnz install ./my-hook-package --target claude-code --target pi
 
 `install <source>` uses the same lifecycle as `add <source>`. Compilation happens in the target's staging area before activation. Handlers run when the harness emits their events; installation does not execute them. Updates start from the recorded authored source and compile again. Updating a Pi package preserves an existing extension registration's position and exact settings bytes when its membership is unchanged. Native enablement and hook trust remain native decisions.
 
-Claude Code, Codex, OMP, and ZCode use their native plugin stores. Pi receives an owned extension package registered in its extension settings. OpenCode receives an owned package and a native plugin loader file. The Pi and OpenCode routes support portable hook packages for install, update, and remove; their `sync` route is unsupported. Ordinary standalone skill/command distribution remains excluded.
+Claude Code, Codex, OMP, and ZCode use their native plugin stores. Pi receives an owned Pi Package (`package.json` + `extension.mjs`, plus optional `skills/` and `pi.registerMcpServer(...)` registrations) registered in `settings.json` `"packages"` (see [`docs/hosts/pi.md`](hosts/pi.md)). OpenCode receives an owned package and a native plugin loader file. The Pi and OpenCode routes support install, update, and remove; their `sync` route is unsupported.
 
 ### Inspect compatibility without claiming runtime proof
 
@@ -180,7 +181,7 @@ The compiler translates a root `plugin.json` containing `name`, `version`, and `
 ## Contract
 
 ```ts
-type HookEvent = "session.start" | "turn.stop" | "tool.before" | "tool.after";
+type HookEvent = "session.start" | "prompt.submit" | "turn.stop" | "tool.before" | "tool.after";
 
 interface HookInput {
   version: 1;
@@ -189,6 +190,7 @@ interface HookInput {
   cwd: string;
   sessionId?: string;
   reason?: string;
+  prompt?: string;
   tool?: {
     name: string;
     id?: string;
@@ -202,6 +204,7 @@ interface HookInput {
 interface HookResult {
   context?: string;
   continue?: boolean;
+  deny?: string;
 }
 ```
 
@@ -230,14 +233,14 @@ OpenCode supports an asynchronous stop check returning `{}`. Its idle notificati
 
 `plugnz hooks targets` exposes supported configuration versions (`configVersions: [1, 2]`), the native event, baseline version, context/continuation capabilities, and delivery timing from the adapter registry.
 
-| Harness baseline | `session.start` | `tool.before` | `tool.after` | `turn.stop` |
-| --- | --- | --- | --- | --- |
-| Claude Code 2.1.285 | `SessionStart` → additional context | `PreToolUse` → additional context | `PostToolUse`, `PostToolUseFailure` → additional context | `Stop` → block with feedback and continue |
-| Codex 0.161.0 | `SessionStart` → developer context | `PreToolUse` → additional context | `PostToolUse` → additional context on success | `Stop` → block with feedback and continue |
-| OMP 18.8.7 | `session_start` → context-only custom message | `tool_call` → native additional context after the batch | `tool_result` → native additional context after the batch | `session_stop` → native continuation with context |
-| Pi 1.1.0 | `session_start` → context-only custom message | `tool_call` → queued custom message after the batch | `tool_result` → appended text; original structured content preserved | `agent_before_settle` → message draft plus native continuation |
-| OpenCode 1.19.0 | `experimental.chat.system.transform` → per-session startup context | `tool.execute.before` → context delivered with the result or next request | `tool.execute.after` → append to built-in or MCP result on success | `session.idle` → asynchronous check only |
-| ZCode CLI 0.16.9 | `SessionStart` → additional context | `PreToolUse` → context appended with tool results | `PostToolUse`, `PostToolUseFailure` → additional context | `Stop` → native continuation with context |
+| Harness baseline | `session.start` | `prompt.submit` | `tool.before` | `tool.after` | `turn.stop` |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code 2.1.285 | `SessionStart` → additional context | unsupported | `PreToolUse` → additional context | `PostToolUse`, `PostToolUseFailure` → additional context | `Stop` → block with feedback and continue |
+| Codex 0.161.0 | `SessionStart` → developer context | unsupported | `PreToolUse` → additional context | `PostToolUse` → additional context on success | `Stop` → block with feedback and continue |
+| OMP 18.8.7 | `session_start` → context-only custom message | unsupported | `tool_call` → native additional context after the batch | `tool_result` → native additional context after the batch | `session_stop` → native continuation with context |
+| Pi 1.9.0 | `session_start` → context-only custom message | `input` → `before_agent_start` custom message (or steer/followUp while streaming); `deny` → UI notify + `handled` | `tool_call` → queued custom message after the batch; `deny` → `{ block: true, reason }` | `tool_result` → appended text; original structured content preserved | `agent_before_settle` → message draft plus native continuation |
+| OpenCode 1.19.0 | `experimental.chat.system.transform` → per-session startup context | unsupported | `tool.execute.before` → context delivered with the result or next request | `tool.execute.after` → append to built-in or MCP result on success | `session.idle` → asynchronous check only |
+| ZCode CLI 0.16.9 | `SessionStart` → additional context | unsupported | `PreToolUse` → context appended with tool results | `PostToolUse`, `PostToolUseFailure` → additional context | `Stop` → native continuation with context |
 
 These are explicit implementation baselines, not a promise that every earlier/later version or desktop surface has identical behavior. Native hooks that are skipped by the harness cannot be manufactured by this layer. In Claude Code, `EndConversation` bypasses pre/post tool hooks. Hook propagation into subagents remains a native harness policy; this layer does not promise identical child-agent scope.
 

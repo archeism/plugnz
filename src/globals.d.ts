@@ -170,6 +170,26 @@ declare module 'node:net' {
   }
   export function createServer(): NetServer;
 }
+
+declare module 'node:http' {
+  export interface IncomingMessage {
+    method?: string;
+    url?: string;
+    on(event: 'data', listener: (chunk: Uint8Array | string) => void): void;
+    on(event: 'end', listener: () => void): void;
+  }
+  export interface ServerResponse {
+    writeHead(status: number, headers?: Record<string, string>): void;
+    write(chunk: string): void;
+    end(chunk?: string): void;
+  }
+  export interface HttpServer {
+    listen(port: number, host: string, callback: () => void): void;
+    address(): { port: number } | string | null;
+    close(callback?: () => void): void;
+  }
+  export function createServer(handler: (req: IncomingMessage, res: ServerResponse) => void): HttpServer;
+}
 declare class TextDecoder {
   decode(input?: Uint8Array): string;
 }
