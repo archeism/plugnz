@@ -46,6 +46,7 @@ describe('portable hook contract', () => {
 
   test('requires receiving-boundary data for prompt, tool, and stop events', async () => {
     expect(await failure(() => validateHookInput({ version: 1, event: 'prompt.submit', harness: 'pi', cwd: root }))).toContain('requires prompt');
+    expect(await failure(() => validateHookInput({ version: 1, event: 'session.start', harness: 'pi', cwd: root, prompt: 'unexpected' }))).toContain('only valid on prompt.submit');
     expect(await failure(() => validateHookInput({ version: 1, event: 'tool.before', harness: 'pi', cwd: root }))).toContain('requires tool.name');
     expect(await failure(() => validateHookInput({ version: 1, event: 'turn.stop', harness: 'pi', cwd: root }))).toContain('requires stop.active');
     expect(await failure(() => validateHookInput({ ...input(), cwd: 'relative' }))).toContain('must be absolute');

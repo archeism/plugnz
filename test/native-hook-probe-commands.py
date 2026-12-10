@@ -82,7 +82,7 @@ def run_native(argv, env, out, lane):
 write=write_json
 
 
-def build(worktree, attempt, harness):
+def build(worktree, attempt, harness, prompt_submit=False):
     authored=attempt/'authored'; authored.mkdir()
     write(authored/'plugin.json',{'name':'plugnz-native-context-probe','version':'1.0.0','description':'Owned native hook mechanics fixture'})
     handler=authored/'handler.py'
@@ -99,7 +99,8 @@ with Path(sys.argv[1]).open('a') as f:f.write(json.dumps(row)+'\\n')
 print(json.dumps(result),flush=True)
 ''')
     event_path=attempt/'events.jsonl'
-    write(authored/'plugnz.hooks.json',{'version':1,'hooks':{event:[{'command':['/usr/bin/python3','${PLUGIN_ROOT}/handler.py',str(event_path)],'timeoutMs':2500}] for event in ['session.start','tool.before','tool.after','turn.stop']}})
+    events = ['prompt.submit'] if prompt_submit else ['session.start','tool.before','tool.after','turn.stop']
+    write(authored/'plugnz.hooks.json',{'version':1,'hooks':{event:[{'command':['/usr/bin/python3','${PLUGIN_ROOT}/handler.py',str(event_path)],'timeoutMs':2500}] for event in events}})
     code="import {buildHooks} from " + json.dumps(str(worktree/'src/hook-build.ts')) + ";console.log(JSON.stringify(buildHooks(process.argv[1],[process.argv[2]],process.argv[3])));"
     made=subprocess.run(['bun','-e',code,str(authored),harness,str(attempt/'built')],cwd=worktree,capture_output=True,text=True,timeout=30)
     (attempt/'build.stdout').write_text(made.stdout);(attempt/'build.stderr').write_text(made.stderr)
@@ -107,7 +108,7 @@ print(json.dumps(result),flush=True)
     return attempt/'built'/harness
 
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('harness',choices=['claude-code','codex','zcode-cli']);ap.add_argument('--evidence',required=True);ap.add_argument('--worktree',required=True);ap.add_argument('--review',action='store_true');ap.add_argument('--reuse-attempt');a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('harness',choices=['claude-code','codex','zcode-cli']);ap.add_argument('--evidence',required=True);ap.add_argument('--worktree',required=True);ap.add_argument('--review',action='store_true');ap.add_argument('--reuse-attempt');ap.add_argument('--prompt-submit',action='store_true');a=ap.parse_args()
     lane=Path(a.evidence).resolve();lane.mkdir(parents=True,exist_ok=True)
     if a.harness=='zcode-cli':
         if Path('/proc/self/ns/net').readlink()==Path('/proc/1/ns/net').readlink():raise RuntimeError('ZCode requires unshare --net')
@@ -116,7 +117,7 @@ def main():
     attempt=Path(a.reuse_attempt).resolve() if a.reuse_attempt else lane/(a.harness+'-'+time.strftime('%Y%m%dT%H%M%S')+'-'+secrets.token_hex(3))
     if not a.reuse_attempt:attempt.mkdir()
     if not a.reuse_attempt:shutil.copy2(__file__,attempt/'probe.py')
-    target=attempt/'built'/a.harness if a.reuse_attempt else build(Path(a.worktree).resolve(),attempt,a.harness)
+    target=attempt/'built'/a.harness if a.reuse_attempt else build(Path(a.worktree).resolve(),attempt,a.harness,a.prompt_submit)
     project=attempt/'project';project.mkdir(exist_ok=True);original=project/'harmless.txt';content=original.read_text().strip() if a.reuse_attempt else 'HARMLESS_'+secrets.token_hex(20);original.write_text(content+'\n')
     task='TASK_'+secrets.token_hex(20);requests=[];budget_failures=[];tool_id='native-owned-read';lock=threading.Lock()
     class Provider(http.server.BaseHTTPRequestHandler):
@@ -173,6 +174,11 @@ def main():
         temporary=attempt/'tmp';temporary.mkdir(mode=0o700);settings=attempt/'settings.json';write(settings,{})
         env.update(ANTHROPIC_API_KEY='fake-loopback-only',ANTHROPIC_BASE_URL='http://127.0.0.1:'+str(port),CLAUDE_CONFIG_DIR=str(profile),CLAUDE_CODE_TMPDIR=str(temporary),DISABLE_AUTOUPDATER='1',DISABLE_ERROR_REPORTING='1',DISABLE_TELEMETRY='1',CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         native=['/root/.local/bin/claude','-p','--verbose','--output-format','stream-json','--include-hook-events','--setting-sources','','--settings',str(settings),'--plugin-dir',str(target),'--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--disable-slash-commands','--no-chrome','--restricted','--tools','Read','--permission-prompts','none','--model','claude-sonnet-4-6','--system-prompt','You are an owned native hook mechanics fixture.','--prompt-suggestions','false','--session-id',str(uuid.uuid4()),prompt]
+        if a.prompt_submit:
+            # The installed Claude baseline does not expose these experimental flags.
+            for flag, width in [('--restricted',1),('--permission-prompts',2),('--prompt-suggestions',2)]:
+                index=native.index(flag)
+                del native[index:index+width]
         argv=['bwrap','--ro-bind','/','/','--tmpfs','/tmp','--dev','/dev','--proc','/proc','--bind',str(attempt),str(attempt),'--chdir',str(project),*native]
         runtime='/root/.local/bin/claude'
     elif a.harness=='zcode-cli':
@@ -208,6 +214,17 @@ def main():
         witness=inotify_finish(watch);write(phase_dir/'file-access.json',witness);server.shutdown();server.server_close();thread.join(timeout=2)
     events=[r for r in rows(attempt/'events.jsonl') if r['monotonic_ns']>=result['started_monotonic_ns']];write(phase_dir/'events.json',events);write(phase_dir/'requests.json',requests);task_requests=[r for r in requests if task in json.dumps(r['body'])];find=lambda e:[r for r in events if r['input']['event']==e]
     checks={'lane_within_cap':allocated(lane)<=LANE_CAP,'exit_zero':result['exit_code']==0,'no_budget_failure':not budget_failures and not result['failure'],'three_task_requests':len(task_requests)==3,'actual_read':content in json.dumps(task_requests[1]['body']) if len(task_requests)>1 else False,'kernel_read':witness['open_events']>0 and witness['access_events']>0,'startup_before_request':bool(find('session.start') and task_requests and find('session.start')[0]['nonce'] in json.dumps(task_requests[0]['body']) and find('session.start')[0]['monotonic_ns']<task_requests[0]['monotonic_ns']),'pre_context_received':bool(find('tool.before') and len(task_requests)>1 and find('tool.before')[0]['nonce'] in json.dumps(task_requests[1]['body'])),'post_context_received':bool(find('tool.after') and len(task_requests)>1 and find('tool.after')[0]['nonce'] in json.dumps(task_requests[1]['body'])),'stop_once_and_active':len(find('turn.stop'))==2 and [r['input']['stop']['active'] for r in find('turn.stop')]==[False,True] and bool(find('turn.stop')[0]['result'].get('continue')) and find('turn.stop')[1]['result']=={},'continuation_received':bool(find('turn.stop') and len(task_requests)>2 and find('turn.stop')[0]['nonce'] in json.dumps(task_requests[2]['body'])),'handler_pids_absent':all(not Path('/proc',str(r['pid'])).exists() for r in events)}
+    if a.prompt_submit:
+        found = find('prompt.submit')
+        checks = {
+            'lane_within_cap': allocated(lane) <= LANE_CAP,
+            'exact_input': len(found) == 1 and found[0]['input']['prompt'] == prompt,
+            'first_request_context': bool(found and task_requests
+                and found[0]['nonce'] in json.dumps(task_requests[0]['body'])
+                and found[0]['monotonic_ns'] < task_requests[0]['monotonic_ns']),
+            'exit_zero': result['exit_code'] == 0,
+            'no_budget_failure': not budget_failures and not result['failure'],
+        }
     with socket.socket() as sock:checks['listener_closed']=sock.connect_ex(('127.0.0.1',port))!=0
     report={'harness':a.harness,'attempt':str(attempt),'target':str(target),'checks':checks,'pass':all(checks.values()),'native':result,'events':len(events),'requests':len(requests),'live_inference':False,'synthetic_usage_not_billable':True};write(phase_dir/'receipt.json',report)
     hashes={str(p.relative_to(attempt)):{'sha256':digest(p),'bytes':p.stat().st_size} for p in sorted(attempt.rglob('*')) if p.is_file() and not p.is_symlink()};write(phase_dir/'hashes.json',hashes)

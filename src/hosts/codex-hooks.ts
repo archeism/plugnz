@@ -6,6 +6,7 @@ const adapter = commandHookAdapter({
   id: 'codex',
   baselineVersion: '0.161.0',
   nativeEvents: {
+    'prompt.submit': ['UserPromptSubmit'],
     'session.start': ['SessionStart'],
     'tool.before': ['PreToolUse'],
     'tool.after': ['PostToolUse'],

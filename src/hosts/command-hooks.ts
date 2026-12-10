@@ -3,7 +3,7 @@ import { DEFAULT_HOOK_TIMEOUT_MS, type HookAdapter, type HookConfig, type HookEv
 export interface CommandHookOptions {
   id: string;
   baselineVersion: string;
-  nativeEvents: Partial<Record<HookEvent, readonly string[]>>;
+  nativeEvents: Record<Exclude<HookEvent, 'prompt.submit'>, readonly string[]> & Partial<Record<'prompt.submit', readonly string[]>>;
   contextDelivery: string;
   stopOutputSource: string;
   timeoutKey?: string;
@@ -11,18 +11,18 @@ export interface CommandHookOptions {
 
 /** Native command routes share transport; each host supplies its event/effect mapping. */
 export function commandHookAdapter(options: CommandHookOptions): HookAdapter {
-  const sessionEvents = options.nativeEvents['session.start'] ?? [];
-  const toolBeforeEvents = options.nativeEvents['tool.before'] ?? [];
-  const toolAfterEvents = options.nativeEvents['tool.after'] ?? [];
-  const stopEvents = options.nativeEvents['turn.stop'] ?? [];
+  const promptSubmitEvents = options.nativeEvents['prompt.submit'];
   return {
     id: options.id,
     baselineVersion: options.baselineVersion,
     capabilities: {
-      'session.start': { nativeEvent: sessionEvents.join(' / '), context: true, continue: false, deny: false, delivery: options.contextDelivery },
-      'tool.before': { nativeEvent: toolBeforeEvents.join(' / '), context: true, continue: false, deny: false, delivery: options.contextDelivery },
-      'tool.after': { nativeEvent: toolAfterEvents.join(' / '), context: true, continue: false, deny: false, delivery: options.contextDelivery },
-      'turn.stop': { nativeEvent: stopEvents.join(' / '), context: true, continue: true, deny: false, delivery: 'with explicit continuation only' },
+      ...(promptSubmitEvents?.length ? {
+        'prompt.submit': { nativeEvent: promptSubmitEvents.join(' / '), context: true, continue: false, deny: false, delivery: 'before the next model request' },
+      } : {}),
+      'session.start': { nativeEvent: options.nativeEvents['session.start'].join(' / '), context: true, continue: false, deny: false, delivery: options.contextDelivery },
+      'tool.before': { nativeEvent: options.nativeEvents['tool.before'].join(' / '), context: true, continue: false, deny: false, delivery: options.contextDelivery },
+      'tool.after': { nativeEvent: options.nativeEvents['tool.after'].join(' / '), context: true, continue: false, deny: false, delivery: options.contextDelivery },
+      'turn.stop': { nativeEvent: options.nativeEvents['turn.stop'].join(' / '), context: true, continue: true, deny: false, delivery: 'with explicit continuation only' },
     },
     emit(config: HookConfig): Record<string, string> {
       const wrapperPath = `hooks/plugnz-${options.id}.mjs`;
@@ -31,7 +31,7 @@ export function commandHookAdapter(options: CommandHookOptions): HookAdapter {
       for (const [event, handlers] of Object.entries(config.hooks)) {
         if (!handlers?.length) continue;
         const mapped = options.nativeEvents[event as HookEvent];
-        if (mapped === undefined) throw new Error(`${options.id}: unsupported hook event '${event}'`);
+        if (!mapped?.length) throw new Error(`${options.id}: unsupported hook event '${event}'`);
         for (const name of mapped) {
           eventMap[name] = event as HookEvent;
           // The wrapper awaits sequential handlers; let native timeout cover their budgets.
@@ -61,6 +61,7 @@ try {
     cwd: native.cwd ?? process.cwd(),
     ...(native.session_id ?? native.sessionId ? { sessionId: native.session_id ?? native.sessionId } : {}),
     ...(native.source ?? native.reason ? { reason: native.source ?? native.reason } : {}),
+    ...(event === 'prompt.submit' ? { prompt: native.prompt } : {}),
     ...(isTool ? { tool: {
       name: native.tool_name ?? native.toolName,
       ...(native.tool_use_id ?? native.tool_call_id ?? native.toolCallId ? { id: native.tool_use_id ?? native.tool_call_id ?? native.toolCallId } : {}),
@@ -73,6 +74,7 @@ try {
     ...(event === 'turn.stop' ? { stop: { active: native.stop_hook_active === true || native.stopHookActive === true } } : {}),
   };
   const result = await runHooks(config, input, pluginRoot);
+  if (result.deny !== undefined) throw new Error(${JSON.stringify(options.id)} + ' ' + event + ' does not support deny');
   let output = {};
   if (event === 'turn.stop') {
     if (result.continue === true) output = ${options.stopOutputSource};

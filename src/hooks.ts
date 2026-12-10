@@ -169,6 +169,7 @@ export function validateHookInput(value: unknown): HookInput {
   const reason = optionalText(input['reason'], 'Hook input reason');
   const prompt = optionalText(input['prompt'], 'Hook input prompt');
   if (event === 'prompt.submit' && prompt === undefined) throw new Error('prompt.submit requires prompt');
+  if (event !== 'prompt.submit' && prompt !== undefined) throw new Error('Hook input prompt is only valid on prompt.submit');
   let tool: HookInput['tool'];
   if (input['tool'] !== undefined) {
     const source = record(input['tool'], 'Hook input tool');

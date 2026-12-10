@@ -89,6 +89,19 @@ describe('versioned hook requirements', () => {
     source(config('turn.stop', {}));
     expect(buildHooks(dir, ['opencode'], join(root, 'checks')).targets).toHaveLength(1);
   });
+  test('prompt.submit context is admitted on Claude Code, Codex, ZCode CLI, and Pi, and refused on OMP and OpenCode', () => {
+    const dir = source(config('prompt.submit', { context: true }));
+    const inventory = inventoryPackageSemantics({ name: 'effect-fixture', dir });
+    const supported = new Set(['claude-code', 'codex', 'zcode-cli', 'pi']);
+    for (const adapter of hookAdapters) {
+      const profile = portableHookProfile(adapter, 'managed', ['install', 'update']);
+      expect(profile.hookPolicy!.matcherlessEvents.includes('prompt.submit')).toBe(supported.has(adapter.id));
+      const request = { host: adapter.id, detectedVersion: adapter.baselineVersion, sourceType: 'local' as const, route: 'managed' as const, operation: 'install' as const, inventory };
+      const result = admitPackageSemanticsFromProfiles(request, [profile]);
+      expect(result.status).toBe(supported.has(adapter.id) ? 'admitted' : 'refused');
+      if (!supported.has(adapter.id)) expect(result.gaps[0]!.code).toBe('capability.unsupported');
+    }
+  });
   test('v2 deny on prompt.submit and tool.before is validated at runtime and admitted on Pi only', async () => {
     expect(() => validateHookConfig(config('tool.after', { deny: true }))).toThrow('prompt.submit or tool.before');
     expect(() => validateHookConfig(config('turn.stop', { deny: true }))).toThrow('prompt.submit or tool.before');

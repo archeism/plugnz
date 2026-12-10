@@ -54,6 +54,31 @@ test('builds every target atomically and carries a real standalone runtime', () 
   expect(existsSync(join(source, 'plugnz.hooks.json'))).toBe(true);
 });
 
+for (const target of ['omp', 'opencode']) test(`refuses prompt submission on ${target} without publishing a partial build`, () => {
+  const out = join(root, 'built');
+  writeFileSync(join(source, 'plugnz.hooks.json'), JSON.stringify({
+    version: 2,
+    hooks: { 'prompt.submit': [{ command: ['true'] }] },
+  }));
+  expect(failure(() => buildHooks(source, ['claude-code', target], out))).toContain("event 'prompt.submit' is unsupported");
+  expect(existsSync(out)).toBe(false);
+});
+
+test('builds prompt submission context for Claude Code, Codex, ZCode CLI, and Pi', () => {
+  const out = join(root, 'built-prompt-submit');
+  writeFileSync(join(source, 'plugnz.hooks.json'), JSON.stringify({
+    version: 2,
+    hooks: { 'prompt.submit': [{ command: ['true'], requires: { context: true } }] },
+  }));
+  const built = buildHooks(source, ['claude-code', 'codex', 'zcode-cli', 'pi'], out);
+  expect(built.targets.map(target => target.id)).toEqual(['claude-code', 'codex', 'zcode-cli', 'pi']);
+  for (const target of ['claude-code', 'codex', 'zcode-cli']) {
+    const hooksJson = JSON.parse(readFileSync(join(out, target, 'hooks', 'hooks.json'), 'utf8'));
+    expect(Object.keys(hooksJson.hooks)).toEqual(['UserPromptSubmit']);
+  }
+  expect(existsSync(join(out, 'pi', 'extension.mjs'))).toBe(true);
+});
+
 test('refuses authored native artifact collisions without publishing a partial target', () => {
   writeFileSync(join(source, 'extension.mjs'), 'authored extension');
   const out = join(root, 'built');
