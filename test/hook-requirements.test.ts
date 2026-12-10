@@ -83,16 +83,16 @@ describe('versioned hook requirements', () => {
     expect(() => buildHooks(dir, ['pi', 'opencode'], out)).toThrow('context');
     expect(existsSync(out)).toBe(false);
   });
-  test('all six can build v2 startup context; checks-only stop works in OpenCode', () => {
+  test('all seven can build v2 startup context; checks-only stop works in OpenCode', () => {
     const dir = source(config('session.start', { context: true }));
-    expect(buildHooks(dir, hookAdapters.map(a => a.id), join(root, 'compiled')).targets).toHaveLength(6);
+    expect(buildHooks(dir, hookAdapters.map(a => a.id), join(root, 'compiled')).targets).toHaveLength(7);
     source(config('turn.stop', {}));
     expect(buildHooks(dir, ['opencode'], join(root, 'checks')).targets).toHaveLength(1);
   });
-  test('prompt.submit context is admitted on Claude Code, Codex, ZCode CLI, and Pi, and refused on OMP and OpenCode', () => {
+  test('prompt.submit context is admitted on Claude Code, Codex, ZCode CLI, Pi, and Antigravity, and refused on OMP and OpenCode', () => {
     const dir = source(config('prompt.submit', { context: true }));
     const inventory = inventoryPackageSemantics({ name: 'effect-fixture', dir });
-    const supported = new Set(['claude-code', 'codex', 'zcode-cli', 'pi']);
+    const supported = new Set(['claude-code', 'codex', 'zcode-cli', 'pi', 'antigravity']);
     for (const adapter of hookAdapters) {
       const profile = portableHookProfile(adapter, 'managed', ['install', 'update']);
       expect(profile.hookPolicy!.matcherlessEvents.includes('prompt.submit')).toBe(supported.has(adapter.id));
@@ -102,7 +102,7 @@ describe('versioned hook requirements', () => {
       if (!supported.has(adapter.id)) expect(result.gaps[0]!.code).toBe('capability.unsupported');
     }
   });
-  test('v2 deny on prompt.submit and tool.before is validated at runtime and admitted on Pi only', async () => {
+  test('v2 deny on prompt.submit and tool.before is validated at runtime and admitted on Pi and Antigravity only', async () => {
     expect(() => validateHookConfig(config('tool.after', { deny: true }))).toThrow('prompt.submit or tool.before');
     expect(() => validateHookConfig(config('turn.stop', { deny: true }))).toThrow('prompt.submit or tool.before');
     expect(await failure(() => runHooks(config('prompt.submit', { context: true }, { deny: 'blocked' }), input('prompt.submit'), root))).toContain('undeclared deny');
@@ -116,12 +116,13 @@ describe('versioned hook requirements', () => {
     ] as const) {
       const dir = source(config(event, requires));
       const inventory = inventoryPackageSemantics({ name: 'effect-fixture', dir });
+      const denySupported = new Set(['pi', 'antigravity']);
       for (const adapter of hookAdapters) {
         const profile = portableHookProfile(adapter, 'managed', ['install', 'update']);
         const request = { host: adapter.id, detectedVersion: adapter.baselineVersion, sourceType: 'local' as const, route: 'managed' as const, operation: 'install' as const, inventory };
         const result = admitPackageSemanticsFromProfiles(request, [profile]);
-        expect(result.status).toBe(adapter.id === 'pi' ? 'admitted' : 'refused');
-        if (adapter.id !== 'pi') expect(result.gaps[0]!.code).toBe('capability.unsupported');
+        expect(result.status).toBe(denySupported.has(adapter.id) ? 'admitted' : 'refused');
+        if (!denySupported.has(adapter.id)) expect(result.gaps[0]!.code).toBe('capability.unsupported');
       }
       expect(buildHooks(dir, ['pi'], join(root, 'pi-' + event)).targets).toHaveLength(1);
       const out = join(root, 'refused-' + event);

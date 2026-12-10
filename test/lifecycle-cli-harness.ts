@@ -12,6 +12,7 @@ const cliExecutable = process.env['OPEN_PLUGIN_TEST_PACKED_NODE'] || process.exe
 const cli = join(repoRoot, process.env['OPEN_PLUGIN_TEST_PACKED_NODE'] ? 'dist/plugnz.mjs' : 'bin/plugnz.mjs');
 
 export const HOST_STORE_PATHS = {
+  antigravity: '.gemini/config',
   'claude-code': '.claude',
   codex: '.codex',
   cursor: '.cursor',
@@ -27,6 +28,7 @@ export const HOST_STORE_PATHS = {
 } as const;
 
 const BINARY_OVERRIDES = [
+  'OPEN_PLUGIN_ANTIGRAVITY_BIN',
   'OPEN_PLUGIN_CLAUDE_CODE_BIN',
   'OPEN_PLUGIN_HERMES_BIN',
   'OPEN_PLUGIN_GROK_BIN',
@@ -38,6 +40,7 @@ const BINARY_OVERRIDES = [
 const LOCKED_ENV = new Set([
   'HOME',
   'OPEN_PLUGIN_HOME',
+  'OPEN_PLUGIN_ANTIGRAVITY_ROOT',
   'OPEN_PLUGIN_CLAUDE_CODE_ROOT',
   'OPEN_PLUGIN_CODEX_HOME',
   'OPEN_PLUGIN_CURSOR_ROOT',
@@ -313,6 +316,7 @@ class LifecycleCliHarnessImpl implements LifecycleCliHarness {
       HOME: this.ambientHome,
       PATH: `${this.fakeBin}:/usr/bin:/bin`,
       OPEN_PLUGIN_HOME: this.home,
+      OPEN_PLUGIN_ANTIGRAVITY_ROOT: this.storePath('antigravity'),
       OPEN_PLUGIN_CLAUDE_CODE_ROOT: this.storePath('claude-code'),
       OPEN_PLUGIN_CODEX_HOME: this.storePath('codex'),
       OPEN_PLUGIN_CURSOR_ROOT: this.storePath('cursor'),

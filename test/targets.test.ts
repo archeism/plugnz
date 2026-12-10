@@ -94,7 +94,7 @@ describe('targets', () => {
       try { expect(await main(['targets', '--all', '--json'])).toBe(0); }
       finally { console.log = originalLog; }
       const profiles = JSON.parse(output) as Array<{ id: string; scope: string; version: string; evidence: string; capabilityEvidenceIds: string[]; capabilities: Record<string, string> }>;
-      expect(profiles).toHaveLength(16);
+      expect(profiles).toHaveLength(17);
       expect(profiles.find((profile) => profile.id === 'grokbot')?.scope).toBe('excluded-standalone');
       for (const id of ['pi', 'opencode']) {
         const profile = profiles.find((profile) => profile.id === id);
@@ -104,6 +104,7 @@ describe('targets', () => {
       }
       expect(profiles.find((profile) => profile.id === 'gemini-cli')?.scope).toBe('native-plugin');
       expect(profiles.find((profile) => profile.id === 'cursor')?.evidence).toBe('docs/hosts/cursor.md');
+      expect(profiles.find((profile) => profile.id === 'antigravity')?.evidence).toBe('docs/hosts/antigravity.md');
       expect(Object.keys(profiles.find((profile) => profile.id === 'codex')?.capabilities ?? {}).sort()).toEqual(['install', 'update']);
       const dcode = profiles.find((profile) => profile.id === 'dcode');
       expect(dcode?.version).toBe('0.1.83');
