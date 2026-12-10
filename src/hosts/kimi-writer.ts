@@ -24,6 +24,7 @@ import { normalizeCommandSources } from '../conversion';
 import { kimi, mcpCandidates, pluginsDir } from './kimi';
 import { announceAgentExclusion, agentExclusionDisposition, pruneExcludedAgents, refuseAgentOnlyPackage, type AgentExclusionSurface } from './agent-exclusion';
 import { pinPluginMcpFiles } from '../mcp-write';
+import { resolveLegacyV1MarkerScopeId } from '../legacy-claim-ownership';
 
 import { yamlParse, yamlStringify } from '../yaml';
 import { spawnSync as bunShapedSpawnSync, sleep, spawn as runtimeSpawn, reservePort as runtimeReservePort } from '../runtime';
@@ -683,12 +684,21 @@ function readKimiInstallations(): TargetInstallationData[] {
     const marker = readOwnership(plugin.path);
     const digest = fingerprintTree(plugin.path);
     const owned = marker !== null && marker.pluginId === plugin.id;
+    const resolvedScopeId = owned
+      ? (marker.scopeId ?? resolveLegacyV1MarkerScopeId({
+        target: { kind: 'kimi', instance: 'default' },
+        nativeId: plugin.id,
+        marker,
+        installedFingerprint: digest,
+        installedRoot: plugin.path,
+      }))
+      : undefined;
     const enabled = plugin.enabled !== false;
     return {
       nativeId: plugin.id,
       packageName: plugin.name,
       ownership: owned
-        ? { kind: 'owned', proof: 'created', scopeId: marker.scopeId ?? KIMI_SCOPE, proofId: `marker:${marker.pluginId}` }
+        ? { kind: 'owned', proof: 'created', scopeId: resolvedScopeId ?? KIMI_SCOPE, proofId: `marker:${marker.pluginId}` }
         : { kind: 'unmanaged' },
       presence: 'present',
       enablement: enabled ? 'enabled' : 'disabled',

@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { runDoctor } from '../src/doctor';
 import { resolveOfficialZcodeCli, zcodeCli, zcodeCliBinaryCandidates } from '../src/hosts/zcode-cli';
+import { createDeploymentScopeIdentity } from '../src/deployment-scope';
+import { fingerprintInstallation, fingerprintTree } from '../src/fingerprint';
+import { zcodeCliLifecycle } from '../src/hosts/zcode-cli-writer';
 
 function withZcode(fn: (home: string, cliRoot: string, binary: string) => void): void {
   const home = mkdtempSync(join(tmpdir(), 'plgnz-zcode-reader-'));
@@ -164,5 +167,66 @@ describe('official ZCode CLI default detection', () => {
       expect(zcodeCliBinaryCandidates()).toEqual([]);
       expect(resolveOfficialZcodeCli()).toBeUndefined();
     });
+  });
+});
+
+describe('ZCode CLI legacy v1 marker scopeId resolution', () => {
+  test('resolves pre-scopeId legacy v1 marker against imported v2 legacy claim', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'plgnz-zcode-legacy-'));
+    const cliRoot = join(home, '.zcode', 'cli');
+    const binary = join(home, 'zcode');
+    const keys = ['OPEN_PLUGIN_HOME', 'OPEN_PLUGIN_ZCODE_CLI_BIN', 'ZCODE_STORAGE_DIR', 'PATH'] as const;
+    const prior = keys.map((key) => process.env[key]);
+    process.env.OPEN_PLUGIN_HOME = home;
+    process.env.OPEN_PLUGIN_ZCODE_CLI_BIN = binary;
+    process.env.ZCODE_STORAGE_DIR = join(home, '.zcode');
+    process.env.PATH = home;
+    try {
+      fakeBinary(binary, '0.16.9');
+      const native = nativeRow(cliRoot, 'plgnz-owned');
+      const resourcePath = join(cliRoot, 'plgnz-resources', 'plgnz-owned', 'a'.repeat(64));
+      mkdirSync(resourcePath, { recursive: true });
+      writeFileSync(join(native.installPath, '.plgnz-install.json'), JSON.stringify({
+        owner: 'plgnz',
+        schema: 1,
+        logicalId: 'demo@personal',
+        nativeId: native.id,
+        fingerprint: 'a'.repeat(64),
+        source: '/fixture/source',
+        resourcePath,
+      }));
+      writeFileSync(join(cliRoot, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 1, plugins: [native] }));
+      writeFileSync(join(cliRoot, 'config.json'), JSON.stringify({ plugins: { enabledPlugins: { [native.id]: true } } }));
+      const installedFp = fingerprintInstallation({
+        id: native.id,
+        name: native.name,
+        path: native.installPath,
+        contentRoots: { native: native.installPath, resources: resourcePath },
+      });
+      void fingerprintTree;
+      const expectedScope = createDeploymentScopeIdentity(
+        { kind: 'local', locator: '/fixture/source' },
+        { kind: 'zcode-cli', instance: 'default' },
+      );
+      writeFileSync(join(home, 'state.json'), JSON.stringify({
+        version: 1,
+        installs: [{
+          host: 'zcode-cli',
+          id: 'demo@personal',
+          source: '/fixture/source',
+          sourceSha: 'fixture-sha',
+          fingerprint: 'a'.repeat(64),
+          installedFingerprint: installedFp,
+          installedAt: '2026-10-10T18:40:12.937Z',
+              ownership: 'plgnz',
+        }],
+      }));
+      const observed = await zcodeCliLifecycle.observeTarget({ kind: 'zcode-cli', instance: 'default' });
+      const row = observed.installations.find((entry) => entry.nativeId === native.id);
+      expect(row?.ownership).toEqual({ kind: 'owned', proof: 'created', scopeId: expectedScope.id, proofId: `marker:${native.id}` });
+    } finally {
+      keys.forEach((key, index) => { if (prior[index] === undefined) delete process.env[key]; else process.env[key] = prior[index]; });
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
