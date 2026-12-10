@@ -2,7 +2,7 @@ import { nativeCommandHookProfile } from './native-command-hook-profile';
 import { yamlParse } from '../yaml';
 import { hookAdapter as portableHookAdapter } from './claude-code-hooks';
 import { portableHookProfile } from '../portable-hook-policy';
-import { compilePortableHooksInStage, preflightPortableHooks } from '../hook-install';
+import { compilePortableHooksInStage, hasAuthoredNativeHookManifest, preflightPortableHooks } from '../hook-install';
 import { planPortableAgents, renderPortableAgentMarkdown, PORTABLE_AGENTS_FILE } from '../portable-agents';
 /** Claude Code's native cache/registry writer. Kept separate from the read-only reader. */
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -206,7 +206,9 @@ export const claudeCodeWriter: HostWriter = {
 function stagePlugin(source: string, stage: string, fallbackName: string, fallbackVersion: string): void {
   cpSync(source, stage, { recursive: true });
   assertNoSymlinks(stage);
-  compilePortableHooksInStage(portableHookAdapter, stage);
+  if (!hasAuthoredNativeHookManifest(stage, '.claude-plugin/plugin.json')) {
+    compilePortableHooksInStage(portableHookAdapter, stage);
+  }
   const agents = planPortableAgents(stage, 'claude-code');
   if (agents !== null) {
     for (const agent of agents) writeFileSync(join(stage, agent.path), renderPortableAgentMarkdown(agent));
@@ -747,7 +749,10 @@ export function createClaudeCodeLifecycleHost(input?: {
       const decision = adapter.decideRoute(request);
       if (decision.kind !== 'selected') return decision;
       if (request.operation !== 'install' && request.operation !== 'update') return decision;
-      if (request.snapshot.inventory.hookDeclarations.some(declaration => declaration.form === 'portable-hooks') && !claudeReflectionPermissionsSupported(request.snapshot.inventory, request.snapshot.packageRoot)) {
+      const selectedProfile = definition.evidenceProfiles.find(profile => profile.evidenceId === decision.evidenceId);
+      if (selectedProfile?.packageFormat === 'portable-hooks'
+        && request.snapshot.inventory.hookDeclarations.some(declaration => declaration.form === 'portable-hooks')
+        && !claudeReflectionPermissionsSupported(request.snapshot.inventory, request.snapshot.packageRoot)) {
         return selectLifecycleRoute(definition.id, definition.evidenceProfiles.map(profile => ({
           ...profile, semantics: { ...profile.semantics, 'ordinary-skills': 'unsupported', agents: 'unsupported', 'permissions-preprocessing': 'unsupported' },
         })), request);
@@ -1053,7 +1058,9 @@ function nativeProjection(
 }
 
 function routeFacts(request: NativeProjectionRequest, detectedVersion: string | undefined): ClaudeRouteFacts {
-  if ('snapshot' in request) preflightPortableHooks(portableHookAdapter, request.snapshot.packageRoot);
+  if ('snapshot' in request && !hasAuthoredNativeHookManifest(request.snapshot.packageRoot, '.claude-plugin/plugin.json')) {
+    preflightPortableHooks(portableHookAdapter, request.snapshot.packageRoot);
+  }
   const activation = 'snapshot' in request ? undefined : request.activation;
   const snapshot = 'snapshot' in request ? request.snapshot : undefined;
   const nativeId = snapshot?.nativeId ?? activation?.nativeId ?? '';
