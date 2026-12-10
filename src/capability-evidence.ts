@@ -418,7 +418,9 @@ function unsupportedHookDeclaration(
   if (policy === null) return unverifiedHookProblem('target profile has no evidence for authored hook declaration dialects');
   if (inventory.hookDeclarations.length === 0) return unverifiedHookProblem('authored hook components have no validated declarations');
   const selectedManifest = policy.manifestPrecedence.find((path) => inventory.manifestPaths.includes(path));
-  const hasSelectedHooks = inventory.hookDeclarations.some(declaration => declaration.manifestPath === selectedManifest);
+  const hasSelectedHooks = inventory.hookDeclarations.some(declaration =>
+    declaration.manifestPath === selectedManifest
+    || (declaration.manifestPath === null && policy.supportedForms.includes(declaration.form)));
   const siblings = hasSelectedHooks ? policy.siblingManifests : undefined;
   const declarations = inventory.hookDeclarations.filter(({ manifestPath }) =>
     manifestPath === null || manifestPath === selectedManifest || !siblings?.includes(manifestPath));

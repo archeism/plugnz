@@ -120,9 +120,9 @@ test('mixed Pi hooks and portable agents install hooks, prune agents, and warn o
     expect(installedKeys.some((path) => path.endsWith('/extension.mjs'))).toBe(true);
     expect(installedKeys.some((path) => path.endsWith('/context.mjs'))).toBe(true);
     expect(installedKeys.some((path) => path.includes('/agents/') || path.endsWith('plugnz.agents.json'))).toBe(false);
-    const settings = JSON.parse(bytesToText(installed.stores.pi.after.files['settings.json']!)) as { extensions: string[] };
-    expect(settings.extensions).toHaveLength(1);
-    expect(settings.extensions[0]).toContain('/.plgnz/hook-packages/');
+    const settings = JSON.parse(bytesToText(installed.stores.pi.after.files['settings.json']!)) as { packages: string[] };
+    expect(settings.packages).toHaveLength(1);
+    expect(settings.packages[0]).toContain('/.plgnz/packages/');
     const state = projectedState(installed.state.after!, h.home);
     expect(state.installs.map((record) => record.host)).toEqual(['pi']);
     expect(state.installs[0]!.pending).toBeUndefined();
@@ -145,7 +145,7 @@ test('mixed Pi hooks and portable agents install hooks, prune agents, and warn o
     const updatedKeys = Object.keys(updated.stores.pi.after.files);
     expect(updatedKeys.some((path) => path.endsWith('/extension.mjs'))).toBe(true);
     expect(updatedKeys.some((path) => path.includes('/agents/') || path.endsWith('plugnz.agents.json'))).toBe(false);
-    expect(JSON.parse(bytesToText(updated.stores.pi.after.files['settings.json']!)).extensions).toHaveLength(1);
+    expect(JSON.parse(bytesToText(updated.stores.pi.after.files['settings.json']!)).packages).toHaveLength(1);
     expect(projectedState(updated.state.after!, h.home).installs.map((record) => record.host)).toEqual(['pi']);
     const updatedReport = parseLifecycleReport(JSON.parse(updated.stdout));
     expect(updatedReport.outcomes[0]!.ignoredComponents).toEqual(['agents']);
@@ -185,18 +185,27 @@ test('malformed and unrelated unsupported Pi packages still fail without warning
     expect(mixedBroken.stores.pi.before).toEqual(mixedBroken.stores.pi.after);
     expect(mixedBroken.state.after).toBeUndefined();
 
-    const skillsMixed = h.source('pi-agents-skills', {
+    const commandsMixed = h.source('pi-agents-commands', {
       ...agents,
-      'skills/demo/SKILL.md': '---\nname: demo\ndescription: demo\n---\nbody\n',
+      'commands/run.md': '---\ndescription: run\n---\nRun $ARGUMENTS\n',
     });
-    const refused = h.run(['install', skillsMixed, '--target', 'pi', '--json']);
+    const refused = h.run(['install', commandsMixed, '--target', 'pi', '--json']);
     expect(refused.exitCode).toBe(1);
     const refusedReport = parseLifecycleReport(JSON.parse(refused.stdout));
     expect(refusedReport.outcomes[0]!.result).toBe('failed');
     expect(refusedReport.outcomes[0]!.reason!.code).toBe('capability.unsupported');
-    expect(refusedReport.outcomes[0]!.reason!.diagnostic).toContain('ordinary-skills');
+    expect(refusedReport.outcomes[0]!.reason!.diagnostic).toContain('commands');
     expect(refused.stores.pi.before).toEqual(refused.stores.pi.after);
     expect(refused.state.after).toBeUndefined();
+
+    const skillsMixed = h.source('pi-agents-skills', {
+      ...agents,
+      'skills/demo/SKILL.md': '---\nname: demo\ndescription: demo\n---\nbody\n',
+    });
+    const refusedLegacy = h.run(['install', skillsMixed, '--target', 'pi', '--json'], { env: { OPEN_PLUGIN_PI_BIN: piVersion(h) } });
+    expect(refusedLegacy.exitCode).toBe(1);
+    expect(refusedLegacy.stores.pi.before).toEqual(refusedLegacy.stores.pi.after);
+    expect(refusedLegacy.state.after).toBeUndefined();
   });
 }, 30_000);
 

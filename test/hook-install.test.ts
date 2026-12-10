@@ -105,7 +105,8 @@ for (const id of ['pi', 'opencode']) {
     const config = id === 'pi' ? JSON.parse(readFileSync(settings, 'utf8')) : null;
     if (config) {
       expect(config.theme).toBe('dark');
-      expect(config.extensions).toEqual(['/unrelated/extension.mjs', join(path, 'extension.mjs')]);
+      expect(config.extensions).toEqual(['/unrelated/extension.mjs']);
+      expect(config.packages).toEqual([path]);
     } else expect(readFileSync(settings, 'utf8')).toBe(existing);
     writeFileSync(join(source, 'context.mjs'), 'console.log(JSON.stringify({context:"updated-context"}));\n');
     success(['update', 'automatic-hooks', '--target', id]);
@@ -355,22 +356,21 @@ for (const failingRoute of ['writer', 'planner'] as const) {
 
 
 for (const position of ['first', 'middle'] as const) {
-  test('Pi update preserves extension order and exact settings bytes: ' + position, () => {
+  test('Pi update preserves package order and exact settings bytes: ' + position, () => {
     const native = target('pi');
     success(['install', source, '--target', 'pi']);
     const installed = installedRoot(native);
-    const entry = join(installed, 'extension.mjs');
-    const extensions = position === 'first' ? [entry, '/other/after.mjs'] : ['/other/before.mjs', entry, '/other/after.mjs'];
+    const packages = position === 'first' ? [installed, '/other/after-pkg'] : ['/other/before-pkg', installed, '/other/after-pkg'];
     const settings = join(native, 'settings.json');
-    const raw = JSON.stringify({ theme: 'dark', extensions }, null, '\t') + '\n\n';
+    const raw = JSON.stringify({ theme: 'dark', packages }, null, '\t') + '\n\n';
     writeFileSync(settings, raw);
     writeFileSync(join(source, 'context.mjs'), 'console.log(JSON.stringify({context:"updated-context"}));\n');
     success(['update', 'automatic-hooks', '--target', 'pi']);
     expect(readFileSync(join(installed, 'context.mjs'), 'utf8')).toContain('updated-context');
-    expect(JSON.parse(readFileSync(settings, 'utf8')).extensions).toEqual(extensions);
+    expect(JSON.parse(readFileSync(settings, 'utf8')).packages).toEqual(packages);
     expect(readFileSync(settings, 'utf8')).toBe(raw);
     success(['remove', 'automatic-hooks', '--target', 'pi']);
-    expect(JSON.parse(readFileSync(settings, 'utf8'))).toEqual({ theme: 'dark', extensions: extensions.filter(item => item !== entry) });
+    expect(JSON.parse(readFileSync(settings, 'utf8'))).toEqual({ theme: 'dark', packages: packages.filter(item => item !== installed) });
     expect(existsSync(installed)).toBe(false);
   }, 30_000);
 }
