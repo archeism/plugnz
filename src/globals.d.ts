@@ -123,6 +123,7 @@ declare const URL: {
   new(input: string): {
     protocol: string;
     hostname: string;
+    port: string;
     username: string;
     password: string;
     search: string;

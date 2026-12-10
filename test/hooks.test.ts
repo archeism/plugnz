@@ -11,6 +11,7 @@ afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 function input(event: HookEvent = 'session.start'): HookInput {
   return {
     version: 1, event, harness: 'test', cwd: root,
+    ...(event === 'prompt.submit' ? { prompt: 'hello world' } : {}),
     ...(event === 'turn.stop' ? { stop: { active: false } } : {}),
     ...(event === 'tool.before' || event === 'tool.after' ? { tool: { name: 'Read', id: 'call-1', input: { path: 'example' } } } : {}),
   };
@@ -43,10 +44,29 @@ describe('portable hook contract', () => {
     expect(await failure(() => validateHookConfig({ version: 1, hooks: { 'session.start': [{ command: ['true'], tools: ['Read'] }] } }))).toContain('only valid for tool events');
   });
 
-  test('requires receiving-boundary data for tool and stop events', async () => {
+  test('requires receiving-boundary data for prompt, tool, and stop events', async () => {
+    expect(await failure(() => validateHookInput({ version: 1, event: 'prompt.submit', harness: 'pi', cwd: root }))).toContain('requires prompt');
     expect(await failure(() => validateHookInput({ version: 1, event: 'tool.before', harness: 'pi', cwd: root }))).toContain('requires tool.name');
     expect(await failure(() => validateHookInput({ version: 1, event: 'turn.stop', harness: 'pi', cwd: root }))).toContain('requires stop.active');
     expect(await failure(() => validateHookInput({ ...input(), cwd: 'relative' }))).toContain('must be absolute');
+    expect(await failure(() => validateHookConfig({ version: 1, hooks: { 'prompt.submit': [{ command: ['true'], tools: ['Read'] }] } }))).toContain('only valid for tool events');
+  });
+
+  test('supports prompt.submit and tool.before deny with short-circuit semantics', async () => {
+    const marker = join(root, 'after-deny');
+    const first = program('ctx', "({ context: 'earlier context' })");
+    const blocker = program('deny', "({ deny: 'blocked: ' + (event.prompt ?? event.tool.name) })");
+    const late = [process.execPath, '-e', 'require("node:fs").writeFileSync(' + JSON.stringify(marker) + ', "bad")'];
+    const promptConfig: HookConfig = { version: 1, hooks: { 'prompt.submit': [{ command: first }, { command: blocker }, { command: late }] } };
+    expect(await runHooks(promptConfig, input('prompt.submit'), root)).toEqual({ deny: 'blocked: hello world' });
+    expect(await failure(() => readFileSync(marker, 'utf8'))).toContain('ENOENT');
+
+    const toolConfig: HookConfig = { version: 1, hooks: { 'tool.before': [{ command: blocker }, { command: late }] } };
+    expect(await runHooks(toolConfig, input('tool.before'), root)).toEqual({ deny: 'blocked: Read' });
+    expect(await failure(() => readFileSync(marker, 'utf8'))).toContain('ENOENT');
+
+    expect(await failure(() => runHooks(config('prompt.submit', program('blank-deny', '({ deny: "   " })')), input('prompt.submit'), root))).toContain('nonblank string');
+    expect(await failure(() => runHooks(config('tool.after', program('after-deny', '({ deny: "nope" })')), input('tool.after'), root))).toContain('unsupported field');
   });
 
   test('runs sequentially, feeds normalized input and aggregates context', async () => {

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOOK_CONFIG_FILE, HOOK_EVENTS, hookEffectGap, readHookConfig, validateHookConfig, type HookAdapter, type HookConfig } from './hooks';
@@ -78,8 +78,15 @@ function artifactPath(root: string, path: string): string {
 export function emitHooksToDirectory(adapter: HookAdapter, configValue: HookConfig, stagingRoot: string): string[] {
   const config = validateHookConfig(configValue);
   for (const event of HOOK_EVENTS) {
-    for (const [index, handler] of (config.hooks[event] ?? []).entries()) {
-      const gap = hookEffectGap(handler.requires, adapter.capabilities[event]);
+    const handlers = config.hooks[event] ?? [];
+    if (handlers.length === 0) continue;
+    const capability = adapter.capabilities[event];
+    if (capability === undefined) {
+      throw new CompatibilityError(adapter.id, 'hooks', 'unsupported', 'docs/hooks.md',
+        `${adapter.id}: event '${event}' is unsupported`);
+    }
+    for (const [index, handler] of handlers.entries()) {
+      const gap = hookEffectGap(handler.requires, capability);
       if (gap !== null) throw new CompatibilityError(adapter.id, 'hooks', gap.status, 'docs/hooks.md',
         `${adapter.id}: ${event}[${index}] requires ${gap.effect}, but that effect is ${gap.status}`);
     }
@@ -114,7 +121,10 @@ function copyAuthoredTree(source: string, destination: string, top = true): void
     const stat = lstatSync(from);
     if (stat.isSymbolicLink()) throw new Error('Hook source symlinks are unsupported: ' + from);
     if (stat.isDirectory()) copyAuthoredTree(from, to, false);
-    else if (stat.isFile()) cpSync(from, to);
+    else if (stat.isFile()) {
+      cpSync(from, to);
+      if (stat.mode & 0o111) chmodSync(to, stat.mode & 0o777);
+    }
     else throw new Error('Hook source contains a non-file resource: ' + from);
   }
 }

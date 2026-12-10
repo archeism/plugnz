@@ -13,6 +13,8 @@ beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'plugnz-effects-')); });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 function input(event: HookInput['event'] = 'session.start'): HookInput {
   return { version: 1, harness: 'fixture', event, cwd: root,
+    ...(event === 'prompt.submit' ? { prompt: 'hello' } : {}),
+    ...(event === 'tool.before' || event === 'tool.after' ? { tool: { name: 'bash', id: 'c1', input: { command: 'ls' } } } : {}),
     ...(event === 'turn.stop' ? { stop: { active: false } } : {}) };
 }
 function config(event: string, requires: unknown, result: unknown = {}, version = 2) {
@@ -86,5 +88,32 @@ describe('versioned hook requirements', () => {
     expect(buildHooks(dir, hookAdapters.map(a => a.id), join(root, 'compiled')).targets).toHaveLength(6);
     source(config('turn.stop', {}));
     expect(buildHooks(dir, ['opencode'], join(root, 'checks')).targets).toHaveLength(1);
+  });
+  test('v2 deny on prompt.submit and tool.before is validated at runtime and admitted on Pi only', async () => {
+    expect(() => validateHookConfig(config('tool.after', { deny: true }))).toThrow('prompt.submit or tool.before');
+    expect(() => validateHookConfig(config('turn.stop', { deny: true }))).toThrow('prompt.submit or tool.before');
+    expect(await failure(() => runHooks(config('prompt.submit', { context: true }, { deny: 'blocked' }), input('prompt.submit'), root))).toContain('undeclared deny');
+    expect(await failure(() => runHooks(config('tool.before', { context: true }, { deny: 'blocked' }), input('tool.before'), root))).toContain('undeclared deny');
+    expect(await runHooks(config('prompt.submit', { deny: true }, { deny: 'blocked prompt' }), input('prompt.submit'), root)).toEqual({ deny: 'blocked prompt' });
+    expect(await runHooks(config('tool.before', { deny: true }, { deny: 'blocked tool' }), input('tool.before'), root)).toEqual({ deny: 'blocked tool' });
+
+    for (const [event, requires] of [
+      ['prompt.submit', { context: true, deny: true }],
+      ['tool.before', { deny: true }],
+    ] as const) {
+      const dir = source(config(event, requires));
+      const inventory = inventoryPackageSemantics({ name: 'effect-fixture', dir });
+      for (const adapter of hookAdapters) {
+        const profile = portableHookProfile(adapter, 'managed', ['install', 'update']);
+        const request = { host: adapter.id, detectedVersion: adapter.baselineVersion, sourceType: 'local' as const, route: 'managed' as const, operation: 'install' as const, inventory };
+        const result = admitPackageSemanticsFromProfiles(request, [profile]);
+        expect(result.status).toBe(adapter.id === 'pi' ? 'admitted' : 'refused');
+        if (adapter.id !== 'pi') expect(result.gaps[0]!.code).toBe('capability.unsupported');
+      }
+      expect(buildHooks(dir, ['pi'], join(root, 'pi-' + event)).targets).toHaveLength(1);
+      const out = join(root, 'refused-' + event);
+      expect(() => buildHooks(dir, ['pi', 'codex'], out)).toThrow();
+      expect(existsSync(out)).toBe(false);
+    }
   });
 });

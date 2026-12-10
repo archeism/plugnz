@@ -6,10 +6,10 @@ export const hookAdapter: HookAdapter = {
   id: 'omp',
   baselineVersion: '18.8.7',
   capabilities: {
-    'session.start': { nativeEvent: 'session_start', context: true, continue: false, delivery: 'user message before the next prompt' },
-    'tool.before': { nativeEvent: 'tool_call', context: true, continue: false, delivery: 'native additional context after the tool batch' },
-    'tool.after': { nativeEvent: 'tool_result', context: true, continue: false, delivery: 'native additional context after the tool batch' },
-    'turn.stop': { nativeEvent: 'session_stop', context: true, continue: true, delivery: 'user message in one native session_stop continuation' },
+    'session.start': { nativeEvent: 'session_start', context: true, continue: false, deny: false, delivery: 'user message before the next prompt' },
+    'tool.before': { nativeEvent: 'tool_call', context: true, continue: false, deny: false, delivery: 'native additional context after the tool batch' },
+    'tool.after': { nativeEvent: 'tool_result', context: true, continue: false, deny: false, delivery: 'native additional context after the tool batch' },
+    'turn.stop': { nativeEvent: 'session_stop', context: true, continue: true, deny: false, delivery: 'user message in one native session_stop continuation' },
   },
   emit(config) {
     return {
