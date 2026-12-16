@@ -68,8 +68,9 @@ describe('versioned hook requirements', () => {
       const profile = portableHookProfile(adapter, 'managed', ['install', 'update']);
       const request = { host: adapter.id, detectedVersion: adapter.baselineVersion, sourceType: 'local' as const, route: 'managed' as const, operation: 'install' as const, inventory };
       const result = admitPackageSemanticsFromProfiles(request, [profile]);
-      expect(result.status).toBe(adapter.id === 'opencode' ? 'refused' : 'admitted');
-      if (adapter.id === 'opencode') expect(result.gaps[0]!.code).toBe('capability.unsupported');
+      const checksOnly = ['opencode', 'cursor'].includes(adapter.id);
+      expect(result.status).toBe(checksOnly ? 'refused' : 'admitted');
+      if (checksOnly) expect(result.gaps[0]!.code).toBe('capability.unsupported');
       const { supportedEffects: _effects, ...oldPolicy } = profile.hookPolicy!;
       const noEvidence = createCapabilityEvidenceProfile({ ...profile, hookPolicy: oldPolicy });
       const unknown = admitPackageSemanticsFromProfiles(request, [noEvidence]);
@@ -83,16 +84,16 @@ describe('versioned hook requirements', () => {
     expect(() => buildHooks(dir, ['pi', 'opencode'], out)).toThrow('context');
     expect(existsSync(out)).toBe(false);
   });
-  test('all seven can build v2 startup context; checks-only stop works in OpenCode', () => {
+  test('every adapter can build v2 startup context and checks-only Stop', () => {
     const dir = source(config('session.start', { context: true }));
-    expect(buildHooks(dir, hookAdapters.map(a => a.id), join(root, 'compiled')).targets).toHaveLength(7);
+    expect(buildHooks(dir, hookAdapters.map(a => a.id), join(root, 'compiled')).targets).toHaveLength(hookAdapters.length);
     source(config('turn.stop', {}));
-    expect(buildHooks(dir, ['opencode'], join(root, 'checks')).targets).toHaveLength(1);
+    expect(buildHooks(dir, hookAdapters.map(a => a.id), join(root, 'checks')).targets).toHaveLength(hookAdapters.length);
   });
-  test('prompt.submit context is admitted on Claude Code, Codex, ZCode CLI, Pi, and Antigravity, and refused on OMP and OpenCode', () => {
+  test('matcherless prompt.submit context is admitted only on qualified targets', () => {
     const dir = source(config('prompt.submit', { context: true }));
     const inventory = inventoryPackageSemantics({ name: 'effect-fixture', dir });
-    const supported = new Set(['claude-code', 'codex', 'zcode-cli', 'pi', 'antigravity']);
+    const supported = new Set(['claude-code', 'codex', 'zcode-cli', 'pi', 'antigravity', 'omp', 'opencode', 'cursor']);
     for (const adapter of hookAdapters) {
       const profile = portableHookProfile(adapter, 'managed', ['install', 'update']);
       expect(profile.hookPolicy!.matcherlessEvents.includes('prompt.submit')).toBe(supported.has(adapter.id));

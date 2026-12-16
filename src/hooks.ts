@@ -57,8 +57,8 @@ export interface HookEventCapability {
   deny?: boolean;
   delivery?: string;
 }
-export type HookCapabilities = Record<'session.start' | 'turn.stop' | 'tool.before' | 'tool.after', HookEventCapability>
-  & Partial<Record<'prompt.submit', HookEventCapability>>;
+export type HookCapabilities = Record<'session.start' | 'turn.stop', HookEventCapability>
+  & Partial<Record<'prompt.submit' | 'tool.before' | 'tool.after', HookEventCapability>>;
 export interface HookAdapter {
   id: string;
   baselineVersion: string;

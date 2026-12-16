@@ -6,13 +6,14 @@ import { HOOK_CONFIG_FILE, HOOK_EVENTS, hookEffectGap, readHookConfig, validateH
 import { CompatibilityError } from './compatibility';
 import { hookAdapter as claudeCode } from './hosts/claude-code-hooks';
 import { hookAdapter as codex } from './hosts/codex-hooks';
+import { hookAdapter as cursor } from './hosts/cursor-hooks';
 import { hookAdapter as omp } from './hosts/omp-hooks';
 import { hookAdapter as pi } from './hosts/pi-hooks';
 import { hookAdapter as opencode } from './hosts/opencode-hooks';
 import { hookAdapter as zcodeCli } from './hosts/zcode-cli-hooks';
 import { hookAdapter as antigravity } from './hosts/antigravity-hooks';
 
-export const hookAdapters: readonly HookAdapter[] = [claudeCode, codex, omp, pi, opencode, zcodeCli, antigravity];
+export const hookAdapters: readonly HookAdapter[] = [claudeCode, codex, omp, pi, opencode, zcodeCli, antigravity, cursor];
 const RUNTIME_FILE = 'hook-runtime.mjs';
 let developmentRuntime: string | undefined;
 

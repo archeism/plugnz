@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify generated OpenCode hooks against a real 1.19.0 server and loopback model."""
+"""Verify generated OpenCode hooks against a real 1.19.0 or 1.19.6 server and loopback model."""
 import argparse
 import hashlib
 import http.server
@@ -27,6 +27,7 @@ def main():
     parser.add_argument("--repo", required=True, type=Path)
     parser.add_argument("--runtime", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--install", action="store_true", help="Use the isolated native installation route instead of an explicit plugin URL")
     parser.add_argument("--bun", default="/root/.bun/bin/bun")
     parser.add_argument("--dependency-seed", type=Path, help="Preinstalled official SDK dependencies for an offline native session")
     args = parser.parse_args()
@@ -38,7 +39,7 @@ def main():
     (work / "harmless.txt").write_text("FILE_" + nonce + "\n")
     source = root / "source"
     source.mkdir()
-    save(source / "plugin.json", {"name": "context-hook-probe", "version": "0.0.0"})
+    save(source / "plugin.json", {"name": "context-hook-probe", "version": "0.0.0", "description": "OpenCode portable context probe"})
     handler = source / "context.mjs"
     handler.write_text(
         "import {appendFileSync} from 'node:fs';\n"
@@ -46,11 +47,11 @@ def main():
         "const input=JSON.parse(raw);\n"
         "appendFileSync(" + json.dumps(str(root / "events.jsonl")) + ",JSON.stringify(input)+'\\n');\n"
         "console.log(JSON.stringify(input.event==='turn.stop'?{}:{context:"
-        + json.dumps(nonce + ":") + "+input.event+':'+input.sessionId}));\n"
+        + json.dumps(nonce + ":") + "+input.event+':'+input.sessionId+(input.prompt?':'+input.prompt.split('_')[0]:'')}));\n"
     )
     save(source / "plugnz.hooks.json", {"version": 2, "hooks": {
         event: [{"command": ["node", "${PLUGIN_ROOT}/context.mjs"], "requires": {} if event == "turn.stop" else {"context": True}}]
-        for event in ["session.start", "turn.stop", "tool.before", "tool.after"]
+        for event in ["session.start", "prompt.submit", "turn.stop", "tool.before", "tool.after"]
     }})
     build = [args.bun, "bin/plugnz.mjs", "hooks", "build", str(source),
              "--target", "opencode", "--out", str(root / "built"), "--json"]
@@ -59,6 +60,7 @@ def main():
     (root / "build.stderr").write_text(result.stderr)
     if result.returncode:
         raise RuntimeError("Native package build failed; see retained build.stderr")
+    tasks = ["FIRST_" + nonce, "SECOND_" + nonce, "FOLLOWUP_" + nonce]
     requests = []
     counts = {}
     fixture_errors = []
@@ -73,12 +75,15 @@ def main():
                 return
             body = json.loads(self.rfile.read(length))
             text = json.dumps(body.get("messages", []))
-            key = "SECOND_" + nonce if "SECOND_" + nonce in text else "FIRST_" + nonce if "FIRST_" + nonce in text else "aux"
+            # New sessions also send their first user message to a title model.
+            key = "title" if "Generate a title for this conversation" in text else next(
+                (task for task in reversed(tasks) if task in text), "aux"
+            )
             counts[key] = counts.get(key, 0) + 1
             requests.append({"path": self.path, "task": key, "body": body, "time": time.monotonic()})
             with (root / "requests.jsonl").open("a") as stream:
                 stream.write(json.dumps(requests[-1]) + "\n")
-            call_tool = key != "aux" and counts[key] == 1
+            call_tool = key in tasks and counts[key] == 1
             delta = {"tool_calls": [{"index": 0, "id": "read_" + key, "type": "function",
                       "function": {"name": "read", "arguments": json.dumps({"filePath": str(work / "harmless.txt")})}}]} if call_tool else {"content": "PROBE_COMPLETE"}
             self.send_response(200)
@@ -108,26 +113,36 @@ def main():
         })
     config = {"model": "boundary-probe/probe-model", "small_model": "boundary-probe/probe-model",
               "enabled_providers": ["boundary-probe"], "share": "disabled", "autoupdate": False,
-              "plugin": [(root / "built/opencode/plugin.mjs").as_uri()],
               "provider": {"boundary-probe": {"npm": "@ai-sdk/openai-compatible", "name": "Local hook probe",
                   "options": {"baseURL": "http://127.0.0.1:" + str(provider.server_port) + "/v1", "apiKey": "FAKE_LOCAL_ONLY"},
                   "models": {"probe-model": {"name": "Local hook probe", "limit": {"context": 64000, "output": 128}}}}}}
+    if not args.install:
+        config["plugin"] = [(root / "built/opencode/plugin.mjs").as_uri()]
     save(config_dir / "opencode.json", config)
-    env = {key: os.environ[key] for key in ["PATH", "HOME", "LANG"] if key in os.environ}
-    env.update(XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
+    env = {key: os.environ[key] for key in ["PATH", "LANG"] if key in os.environ}
+    env.update(HOME=str(root / "home"), XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
                XDG_STATE_HOME=str(root / "state"), XDG_CACHE_HOME=str(root / "cache"),
                OPENCODE_CONFIG=str(config_dir / "opencode.json"), OPENCODE_CONFIG_DIR=str(config_dir))
     for flag in ["OPENCODE_DISABLE_AUTOUPDATE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_DEFAULT_PLUGINS",
                  "OPENCODE_DISABLE_EXTERNAL_SKILLS", "OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_LSP_DOWNLOAD",
                  "OPENCODE_DISABLE_PROJECT_CONFIG"]:
         env[flag] = "1"
+    (root / "home").mkdir()
+    if args.install:
+        install_env = dict(env, OPEN_PLUGIN_HOME=env["HOME"], OPEN_PLUGIN_OPENCODE_ROOT=str(config_dir),
+                           OPEN_PLUGIN_OPENCODE_BIN=str(args.runtime / "node_modules/.bin/opencode"))
+        install = [args.bun, "bin/plugnz.mjs", "install", str(source), "--target", "opencode", "--json"]
+        result = subprocess.run(install, cwd=args.repo, env=install_env, text=True, capture_output=True, timeout=30)
+        (root / "install.stdout").write_text(result.stdout)
+        (root / "install.stderr").write_text(result.stderr)
+        result.check_returncode()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     command = [str(args.runtime / "node_modules/.bin/opencode"), "serve", "--hostname", "127.0.0.1", "--port", str(port)]
     save(root / "invocation.json", {"argv": command, "cwd": str(work), "env": {k: v for k, v in env.items() if k not in ["PATH", "HOME", "LANG"]},
          "timeout_seconds": 60, "max_model_requests": 10, "max_request_bytes": 1048576,
-         "max_evidence_bytes": 64 * 1024 * 1024, "runtime_version": "1.19.0", "build_argv": build})
+         "max_evidence_bytes": 64 * 1024 * 1024, "native_install": args.install, "build_argv": build})
     before = allocated(root)
     started = time.monotonic()
     operation_deadline = started + 60
@@ -161,35 +176,62 @@ def main():
                         if time.monotonic() > ready_deadline or proc.poll() is not None:
                             raise RuntimeError("OpenCode server did not become ready")
                         time.sleep(0.1)
-                for task in ["FIRST_" + nonce, "SECOND_" + nonce]:
-                    session = request("/session", {"title": "Portable hook probe"})
-                    sessions.append(session["id"])
-                    answer = request("/session/" + session["id"] + "/message", {
+                for _ in range(2):
+                    sessions.append(request("/session", {})["id"])
+                # Interleave two sessions, then return to the first one.
+                turns = [sessions[0], sessions[1], sessions[0]]
+                for task, session in zip(tasks, turns):
+                    answer = request("/session/" + session + "/message", {
                         "model": {"providerID": "boundary-probe", "modelID": "probe-model"},
-                        "parts": [{"type": "text", "text": task + ": perform the controlled read"}]}, timeout=20)
+                        "parts": [{"type": "text", "text": task + ": perform the controlled read"},
+                                  {"type": "text", "text": "ignored attachment test", "ignored": True},
+                                  {"type": "file", "filename": "file.txt", "mime": "text/plain", "url": "data:text/plain;base64,QVRUQUNITUVOVF9DT05URU5U"},
+                                  {"type": "text", "text": "second part 👋"}]}, timeout=20)
                     save(root / (task.split("_")[0].lower() + "-answer.json"), answer)
                     if allocated(root) - before > 64 * 1024 * 1024 or time.monotonic() - started > 55:
                         raise RuntimeError("Native probe resource budget exceeded")
                 idle_deadline = min(time.monotonic() + 3, operation_deadline)
                 while time.monotonic() < idle_deadline:
                     events = [json.loads(line) for line in (root / "events.jsonl").read_text().splitlines()]
-                    if sum(event["event"] == "turn.stop" for event in events) >= 2:
+                    if sum(event["event"] == "turn.stop" for event in events) >= len(tasks):
                         break
                     time.sleep(0.05)
                 checks = {}
-                for index, (task, session) in enumerate(zip(["FIRST_" + nonce, "SECOND_" + nonce], sessions)):
+                for index, session in enumerate(sessions):
+                    history = request("/session/" + session + "/message")
+                    save(root / f"history{index}.json", history)
+                    mine = [row for row in events if row["sessionId"] == session]
+                    expected = [task + ": perform the controlled read\nsecond part 👋" for task, owner in zip(tasks, turns) if owner == session]
+                    saved = [
+                        "\n".join(p["text"] for p in msg["parts"]
+                                  if p["type"] == "text" and not p.get("ignored") and not p.get("synthetic"))
+                        for msg in history if msg["info"]["role"] == "user"
+                    ]
+                    checks[f"session{index+1}_history"] = saved == expected and ":prompt.submit:" not in json.dumps(history)
+                    checks[f"session{index+1}_exact_prompts"] = [row["prompt"] for row in mine if row["event"] == "prompt.submit"] == expected
+                    checks[f"session{index+1}_stops"] = sum(row["event"] == "turn.stop" for row in mine) == len(expected)
+                for index, (task, session) in enumerate(zip(tasks, turns)):
+                    hint = nonce + ":prompt.submit:" + session + ":" + task.split("_")[0]
                     actual = [row for row in requests if row["task"] == task]
-                    checks["session" + str(index + 1)] = (
+                    key = f"turn{index + 1}"
+                    checks[key] = (
                         len(actual) == 2
+                        and json.dumps(actual[0]["body"]).count(hint) == 1
+                        and json.dumps(actual[0]["body"]).count(":prompt.submit:") == 1
+                        and ":prompt.submit:" not in json.dumps(actual[1]["body"])
                         and nonce + ":session.start:" + session in json.dumps(actual[0]["body"])
                         and all(nonce + ":" + event + ":" + session in json.dumps(actual[1]["body"]) for event in ["tool.before", "tool.after"])
                         and "FILE_" + nonce in json.dumps(actual[1]["body"])
                         and sum(row["event"] == "session.start" and row["sessionId"] == session for row in events) == 1
-                        and any(row["event"] == "turn.stop" and row["sessionId"] == session for row in events)
                     )
-                    foreign = sessions[1 - index]
-                    checks["session" + str(index + 1) + "_no_foreign_feedback"] = all(foreign not in json.dumps(row["body"]) for row in actual)
-                    checks["session" + str(index + 1) + "_tool_feedback_absent_before_tool"] = bool(actual) and all(":" + name + ":" + session not in json.dumps(actual[0]["body"]) for name in ["tool.before", "tool.after"])
+                    foreign = next(other for other in sessions if other != session)
+                    checks[key + "_no_foreign_feedback"] = all(foreign not in json.dumps(row["body"]) for row in actual)
+                    if index < 2:  # A follow-up includes the session's previous tool results.
+                        checks[key + "_tool_feedback_absent_before_tool"] = bool(actual) and all(":" + name + ":" + session not in json.dumps(actual[0]["body"]) for name in ["tool.before", "tool.after"])
+                checks["exact_request_count"] = len(requests) == 2 * len(tasks) + 2
+                checks["attachment_sent_by_opencode"] = any("ATTACHMENT_CONTENT" in json.dumps(r["body"]) for r in requests)
+                titles = [row for row in requests if row["task"] == "title"]
+                checks["titles_exclude_prompt_hints"] = len(titles) == 2 and ":prompt.submit:" not in json.dumps(titles)
                 checks["provider_budget"] = not fixture_errors
                 checks["overall_deadline"] = time.monotonic() < operation_deadline
                 status = "passed" if all(checks.values()) else "failed"
@@ -217,7 +259,7 @@ def main():
         with socket.socket() as check_socket:
             check_socket.settimeout(1)
             native_listener_closed = check_socket.connect_ex(("127.0.0.1", port)) != 0
-        summary = {"hook_config_version": 2, "status": status, "elapsed_seconds": round(time.monotonic() - started, 3),
+        summary = {"hook_config_version": 2, "runtime_version": health.get("version") if "health" in locals() else None, "status": status, "elapsed_seconds": round(time.monotonic() - started, 3),
                    "allocated_growth_bytes": allocated(root) - before, "setup_allocated_bytes": before, "model_request_count": len(requests),
                    "fake_model_usage_only": True, "sessions": sessions, "fixture_errors": fixture_errors,
                    "child_maxrss_kib": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,

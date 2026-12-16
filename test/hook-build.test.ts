@@ -54,14 +54,25 @@ test('builds every target atomically and carries a real standalone runtime', () 
   expect(existsSync(join(source, 'plugnz.hooks.json'))).toBe(true);
 });
 
-for (const target of ['omp', 'opencode']) test(`refuses prompt submission on ${target} without publishing a partial build`, () => {
+for (const target of ['omp', 'opencode']) test(`refuses unsupported prompt denial on ${target} atomically`, () => {
   const out = join(root, 'built');
   writeFileSync(join(source, 'plugnz.hooks.json'), JSON.stringify({
     version: 2,
-    hooks: { 'prompt.submit': [{ command: ['true'] }] },
+    hooks: { 'prompt.submit': [{ command: ['true'], requires: { deny: true } }] },
   }));
-  expect(failure(() => buildHooks(source, ['claude-code', target], out))).toContain("event 'prompt.submit' is unsupported");
+  expect(failure(() => buildHooks(source, ['pi', target], out))).toContain('requires deny');
   expect(existsSync(out)).toBe(false);
+});
+
+test('one v2 package builds startup and prompt context with a passive Stop across the supported targets', () => {
+  const dir = join(root, 'three-hooks');
+  const context = [{ command: ['true'], requires: { context: true } }];
+  writeFileSync(join(source, 'plugnz.hooks.json'), JSON.stringify({
+    version: 2,
+    hooks: { 'session.start': context, 'prompt.submit': context, 'turn.stop': [{ command: ['true'] }] },
+  }));
+  const targets = ['claude-code', 'codex', 'zcode-cli', 'pi', 'antigravity', 'omp', 'opencode', 'cursor'];
+  expect(buildHooks(source, targets, dir).targets.map(target => target.id)).toEqual(targets);
 });
 
 test('builds prompt submission context for Claude Code, Codex, ZCode CLI, and Pi', () => {
@@ -70,8 +81,7 @@ test('builds prompt submission context for Claude Code, Codex, ZCode CLI, and Pi
     version: 2,
     hooks: { 'prompt.submit': [{ command: ['true'], requires: { context: true } }] },
   }));
-  const built = buildHooks(source, ['claude-code', 'codex', 'zcode-cli', 'pi'], out);
-  expect(built.targets.map(target => target.id)).toEqual(['claude-code', 'codex', 'zcode-cli', 'pi']);
+  buildHooks(source, ['claude-code', 'codex', 'zcode-cli', 'pi'], out);
   for (const target of ['claude-code', 'codex', 'zcode-cli']) {
     const hooksJson = JSON.parse(readFileSync(join(out, target, 'hooks', 'hooks.json'), 'utf8'));
     expect(Object.keys(hooksJson.hooks)).toEqual(['UserPromptSubmit']);
