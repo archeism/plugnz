@@ -426,7 +426,12 @@ export function ompPortableAgentProfile(version: string): CapabilityEvidenceProf
 
 const ompLifecycleDefinition: LifecycleHostDefinition = {
   id: 'omp',
-  evidenceProfiles: [...ompManagedProfiles, ompPortableAgentProfile('18.8.7'), portableHookProfile(portableHookAdapter, 'managed', ['install', 'update', 'disable', 'retire'])],
+  evidenceProfiles: [
+    ...ompManagedProfiles,
+    ompPortableAgentProfile('18.8.7'),
+    portableHookProfile(portableHookAdapter, 'managed', ['install', 'update', 'disable', 'retire']),
+    portableHookProfile({ ...portableHookAdapter, baselineVersion: '19.7.0' }, 'managed', ['install', 'update', 'retire']),
+  ],
   probeVersion: (target) => probeOmpVersion(target),
   observeTarget: (target) => observeInventory(target),
   observeNativeMutationScope: (request) => Promise.resolve(ompUpgradeMutationScope(unprovenCandidate(request.nativeId), request.nativeId)),

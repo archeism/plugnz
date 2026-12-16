@@ -55,6 +55,7 @@ export interface NativeHookAgentProjection {
 interface NativeHookWriterOptions {
   reader: HostReader;
   adapter: HookAdapter;
+  additionalHookVersions?: readonly string[];
   store: NativeHookStore;
   probeVersion(): string | undefined;
   legacyRemove(id: string, options?: RemoveOptions): Promise<void>;
@@ -72,6 +73,8 @@ interface NativeHookWriterOptions {
 export function createNativeHookWriter(options: NativeHookWriterOptions): HostWriter {
   const { reader, adapter, store } = options;
   const profile = portableHookProfile(adapter, 'managed', ['install', 'update']);
+  const hookProfiles = [profile, ...(options.additionalHookVersions ?? []).map(baselineVersion =>
+    portableHookProfile({ ...adapter, baselineVersion }, 'managed', ['install', 'update']))];
   const idFor = (plugin: PluginSource): string => plugin.name + '@' + (plugin.marketplace ?? 'local');
   const checkTarget = (id: string, source: string): void => {
     const target = hookPackagePath(store, id), registration = hookRegistration(store, id);
@@ -116,7 +119,7 @@ export function createNativeHookWriter(options: NativeHookWriterOptions): HostWr
       const admission = admitPackageSemanticsFromProfiles({
         host: store.id, detectedVersion: options.probeVersion(), sourceType: resolved.isGit ? 'git' : 'local',
         route: 'managed', operation: 'install', inventory: delivery,
-      }, [agents === null ? profile : options.agents!.profile]);
+      }, agents === null ? hookProfiles : [options.agents!.profile]);
       if (admission.status === 'refused') throw new PackageCapabilityError(store.id, admission);
     }
     if (skip) {

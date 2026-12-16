@@ -14,7 +14,7 @@ import { nativeFixture } from './fixtures/historical-plugnz-75d/runtime';
 
 let root: string, home: string, source: string;
 let env: Record<string, string | undefined>;
-const binaryKeys: Record<string, string> = { 'claude-code': 'CLAUDE_CODE', codex: 'CODEX', omp: 'OMP', pi: 'PI', opencode: 'OPENCODE' };
+const binaryKeys: Record<string, string> = { 'claude-code': 'CLAUDE_CODE', codex: 'CODEX', cursor: 'CURSOR', omp: 'OMP', pi: 'PI', opencode: 'OPENCODE' };
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'plugnz-hook-install-test-'));
   home = join(root, 'home'); source = join(root, 'source');
@@ -33,7 +33,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 function target(id: string, version?: string, initializeProfile = true): string {
   const roots: Record<string, string> = {
     'claude-code': join(home, '.claude'), codex: join(home, '.codex'), omp: join(home, '.omp'),
-    pi: join(home, '.pi', 'agent'), opencode: join(home, '.config', 'opencode'),
+    pi: join(home, '.pi', 'agent'), opencode: join(home, '.config', 'opencode'), cursor: join(home, '.cursor'),
   };
   const path = roots[id]!;
   if (initializeProfile) {
@@ -467,5 +467,45 @@ for (const id of ['pi', 'opencode']) {
     const unrelated = cli(['update', 'unrelated-hooks', '--target', id]);
     expect(unrelated.status).toBe(1);
     expect(fingerprintTree(native)).toBe(before);
+  }, 30_000);
+}
+
+test('Cursor portable hooks require direct registration and never edit existing user settings', () => {
+  for (const version of ['2.4.0', '2026.12.15-99da7c2']) {
+    const native = target('cursor', version);
+    writeFiles(native, { 'hooks.json': '{"version":1,"hooks":{"stop":[{"command":"existing"}]}}' });
+    const prior = fingerprintTree(native);
+    expect(cli(['install', source, '--target', 'cursor']).status).toBe(1);
+    expect(fingerprintTree(native)).toBe(prior);
+    expect(existsSync(join(home, 'state.json'))).toBe(false);
+  }
+});
+
+for (const [id, version, entry, unknown] of [
+  ['opencode', '1.19.6', 'plugin.mjs', '1.19.99'],
+  ['omp', '19.7.0', 'extension.mjs', '19.7.99'],
+] as const) {
+  test(id + ' ' + version + ' admits prompt context on its tested hook route only', () => {
+    const native = target(id, version);
+    const write = (requires: object) => writeFileSync(join(source, 'plugnz.hooks.json'), JSON.stringify({
+      version: 2, hooks: { 'prompt.submit': [{ command: ['node', '${PLUGIN_ROOT}/context.mjs'], requires }] },
+    }));
+    write({ context: true });
+    success(['install', source, '--target', id]);
+    const installed = installedRoot(native);
+    expect(readFileSync(join(installed, entry), 'utf8')).toContain('prompt.submit');
+    writeFileSync(join(source, 'context.mjs'), 'console.log(JSON.stringify({context:"updated-context"}));\n');
+    success(['update', 'automatic-hooks', '--target', id]);
+    expect(readFileSync(join(installedRoot(native), 'context.mjs'), 'utf8')).toContain('updated-context');
+    const prior = fingerprintTree(installedRoot(native));
+    write({ deny: true });
+    expect(cli(['install', source, '--target', id]).status).toBe(1);
+    write({ context: true });
+    target(id, unknown, false);
+    expect(cli(['install', source, '--target', id]).status).toBe(1);
+    expect(fingerprintTree(installedRoot(native))).toBe(prior);
+    target(id, version, false);
+    success(['remove', 'automatic-hooks', '--target', id]);
+    expect(existsSync(join(installed, entry))).toBe(false);
   }, 30_000);
 }
