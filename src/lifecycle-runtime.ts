@@ -798,6 +798,7 @@ function nativeProjectionBinding(request: NativeProjectionRequest): Record<strin
       nativeGit: request.snapshot.nativeGit ?? null,
       semanticInventory: request.snapshot.inventory,
       pins: request.pins,
+      ...(request.snapshot.namespaceSkills === undefined ? {} : { namespaceSkills: request.snapshot.namespaceSkills }),
     };
   }
   return {

@@ -9,6 +9,10 @@
  * writer. test/doctor-imports.test.ts pins that split.
  */
 
+import type { SkillNamespaceMode, SkillNamespaceOption } from './skill-namespace';
+
+export type { SkillNamespaceMode, SkillNamespaceOption };
+
 /** One MCP server as configured somewhere we can read it. */
 export interface McpServerEntry {
   /** Server name as written in the config (`mcpServers` key / `[mcp_servers.<name>]`). */
@@ -54,6 +58,12 @@ export interface HostReader {
    * participation client-defined; plugins MUST NOT depend on it).
    */
   readonly gui: boolean;
+  /**
+   * True when the host's native plugin loader collapses plugin skill names
+   * into a single bare/flat namespace (e.g., Antigravity, Pi). Hosts that
+   * natively namespace `<plugin>:<skill>` (e.g., Claude Code, Codex) set false.
+   */
+  readonly collapsesSkillNamespace?: boolean;
   /** Is this host present on this machine? */
   detect(): boolean;
   /**
@@ -77,6 +87,12 @@ export interface AddOptions {
   adoptExisting?: boolean;
   /** True during `update` of a recorded installation; allows migrating owned legacy layouts. */
   migrateLegacy?: boolean;
+  /**
+   * Prefix bare plugin skill names/directories with `<plugin>-` during staging.
+   * `true` maps to `'auto'` (prefix only on hosts that collapse skill namespaces);
+   * `false` or omitted maps to `'never'`.
+   */
+  namespaceSkills?: SkillNamespaceOption;
 }
 
 export interface PinOptions {

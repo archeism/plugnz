@@ -201,6 +201,7 @@ function listOwnedPiPackages(): InstalledPlugin[] {
 export const pi: HostReader = {
   id: 'pi',
   gui: false,
+  collapsesSkillNamespace: true,
   detect: () => existsSync(piRoot()) || resolvePiBin() !== null,
   stores: () => [piPackagesDir(), piHookStore.packages(), skillsDir()],
   listInstalled(): InstalledPlugin[] {

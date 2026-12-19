@@ -25,6 +25,7 @@ import { writeLifecycleState } from './state-write';
 import { parseSerializedLifecycleOperation } from './lifecycle-operation-record';
 import type { DurableLifecycleOperation } from './lifecycle-host';
 import { resolveRecordedPinExecutables } from './recorded-pins';
+import type { SkillNamespaceMode } from './skill-namespace';
 
 export interface ExecuteLifecycleInput {
   readonly plan: LifecyclePlan;
@@ -299,6 +300,7 @@ async function runActivation(
       activationState: 'active',
       readbackState: 'verified',
       pins: [...prepared.pinNames],
+      ...(prepared.namespaceSkills === 'never' ? {} : { namespaceSkills: prepared.namespaceSkills }),
       activatedAt: recorded?.activatedAt ?? ledger.timestamp(),
       readbackAt: ledger.timestamp(),
       createdAt: recorded?.createdAt ?? ledger.timestamp(),
@@ -334,6 +336,7 @@ async function prepareActivation(
       readonly pins: ReturnType<typeof createResolvedLifecyclePins>;
       readonly pinNames: readonly string[];
       readonly notices: readonly string[];
+      readonly namespaceSkills: SkillNamespaceMode;
       readonly observedPriorFingerprint: string | null;
     }
   | { readonly kind: 'refused'; readonly reason: LifecycleReason }
@@ -389,7 +392,10 @@ async function prepareActivation(
   const pins = createResolvedLifecyclePins(resolvedPins.pins);
   const pinNames = resolvedPins.pins.map((pin) => pin.server);
   const notices = resolvedPins.dropped.map((server) => `dropped pin '${server}'`);
-  const snapshot = sealActivationSnapshot(operation, plan.attemptId, nativeId, frozen, plugin, packageFingerprint, admissionInventory, observation.target, action);
+  const effectiveNamespaceSkills: SkillNamespaceMode = plan.report.command.name === 'update'
+    ? (plan.namespaceSkills ?? recorded?.namespaceSkills ?? 'never')
+    : (plan.namespaceSkills ?? 'never');
+  const snapshot = sealActivationSnapshot(operation, plan.attemptId, nativeId, frozen, plugin, packageFingerprint, admissionInventory, observation.target, action, effectiveNamespaceSkills);
   const observedInstallation = observation.installations.find(row => row.nativeId === nativeId);
   if (operation.scope.source.kind === 'git' && observedInstallation?.source?.locator != null
     && observedInstallation.source.locator !== operation.scope.source.locator) {
@@ -446,7 +452,7 @@ async function prepareActivation(
       `${action} '${operation.package}' kept frozen route '${operation.route}'`,
     ));
   }
-  return { kind: 'ready', selection: decision, snapshot, pins, pinNames, notices,
+  return { kind: 'ready', selection: decision, snapshot, pins, pinNames, notices, namespaceSkills: effectiveNamespaceSkills,
     observedPriorFingerprint: observation.installations.find(row => row.nativeId === nativeId)?.installedFingerprint ?? null };
 }
 
@@ -460,6 +466,7 @@ function sealActivationSnapshot(
   inventory: PackageSemanticInventory,
   target: LifecycleTargetIdentity,
   action: 'install' | 'update' | 'route-migrate',
+  namespaceSkills: SkillNamespaceMode,
 ): FrozenPackageSnapshot & { readonly action: 'install' | 'update' | 'route-migrate' } {
   const relativePackagePath = plugin.relativeDir !== undefined && plugin.relativeDir.length > 0 ? plugin.relativeDir : '.';
   const snapshot = createFrozenPackageSnapshot({
@@ -479,6 +486,7 @@ function sealActivationSnapshot(
     snapshotFingerprint: frozen.snapshot.fingerprint,
     packageFingerprint,
     ...(plugin.marketplace === undefined ? {} : { collectionName: plugin.marketplace }),
+    ...(namespaceSkills === 'never' ? {} : { namespaceSkills }),
     inventory,
   });
   if (snapshot.action !== action) throw new Error(`frozen snapshot action '${snapshot.action}' is not ${action}`);

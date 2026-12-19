@@ -66,6 +66,7 @@ import type { ProveLegacyAdoption } from './legacy-admission';
 import { adoptionDigest, canonicalAdoptionJson, projectLegacyRecordProofs, type AdoptionDigest } from './legacy-adoption-proof';
 import { parseAdoptionAdmission, type AdoptionAdmission } from './legacy-adoption-record';
 import { resolveRecordedPinExecutables } from './recorded-pins';
+import type { SkillNamespaceMode } from './skill-namespace';
 
 export type LifecyclePlan =
   | {
@@ -80,6 +81,8 @@ export type LifecyclePlan =
       readonly frozenSources: ReadonlyMap<string, FrozenSource>;
       /** Original add argument. Carries fetch credentials that must not enter the report. */
       readonly transportSource?: string;
+      /** Explicit skill-namespacing mode requested for this command, if any. */
+      readonly namespaceSkills?: SkillNamespaceMode;
       readonly report: LifecycleReport;
       readonly scopes: readonly {
         readonly scope: DeploymentScopeIdentity;
@@ -151,6 +154,7 @@ export interface PlanLifecycleInput {
   /** Private recovery preflight; never execute this plan before pending journals settle. */
   readonly recoveryPreflight?: boolean;
   readonly retainedSources?: Map<string, FrozenSource>;
+  readonly namespaceSkills?: SkillNamespaceMode;
 }
 
 type FrozenOperation = Extract<LifecyclePlan, { kind: 'frozen' }>['operations'][number];
@@ -327,7 +331,7 @@ export async function planLifecycle(input: PlanLifecycleInput): Promise<Lifecycl
         return zeroWrite(command, input.dryRun, createLifecycleReason('internal', 'internal.invariant', `recorded route '${activation.route.kind}' contradicts observed owned route '${installation.observedRoute}' for '${activation.nativeId}'`));
       }
     }
-    const planned = await planPrepared(classifiable, attemptId, input.validatedAt, classifiableState, command);
+    const planned = await planPrepared(classifiable, attemptId, input.validatedAt, classifiableState, command, input.namespaceSkills);
     if (planned.kind === 'defect') return zeroWrite(command, input.dryRun, planned.reason, planned.terminalPhase);
     for (const journal of pendingJournals) {
       if (journal.packageId === undefined || journal.nativeId === undefined || transitional.some(row => row.operation.nativeId === journal.nativeId)) continue;
@@ -621,10 +625,11 @@ async function planPrepared(
   validatedAt: string,
   state: LifecycleStateV2,
   command: LifecycleCommandName,
+  namespaceSkills?: SkillNamespaceMode,
 ): Promise<{ readonly kind: 'planned'; readonly scope: PlannedScope; readonly operations: readonly FrozenOperation[] } | Defect> {
   switch (item.kind) {
     case 'sync':
-      return planSync(item, attemptId, validatedAt, state, command);
+      return planSync(item, attemptId, validatedAt, state, command, namespaceSkills);
     case 'retire-source':
       return planRetire(item, attemptId, state);
     default: {
@@ -640,6 +645,7 @@ async function planSync(
   validatedAt: string,
   state: LifecycleStateV2,
   command: LifecycleCommandName,
+  namespaceSkills?: SkillNamespaceMode,
 ): Promise<{ readonly kind: 'planned'; readonly scope: PlannedScope; readonly operations: readonly FrozenOperation[] } | Defect> {
   const existing = state.scopes.find((scope) => scope.id === item.scope.id);
   const packages: DesiredPackageRecord[] = [];
@@ -688,7 +694,7 @@ async function planSync(
         adoptionRequested: selected.adoptionRequested,
       });
     }
-    const row = await classifyDesired(item, selected, inventory, nativeId, attemptId, state, command === 'update', disposition);
+    const row = await classifyDesired(item, selected, inventory, nativeId, attemptId, state, command === 'update', disposition, namespaceSkills);
     if (row.kind === 'defect') return row;
     classified.push(row);
   }
@@ -718,10 +724,15 @@ async function classifyDesired(
   state: LifecycleStateV2,
   reapplyMatchingUpdate: boolean,
   disposition: AddDisposition | undefined,
+  requestedNamespaceSkills?: SkillNamespaceMode,
 ): Promise<Classified | Defect> {
   const operationId = operationIdentity('desired-pair', item.scope.id, selected.plugin.name, nativeId, `${item.frozen.snapshot.fingerprint}\0${attemptId}`);
   const snapshotId = sourceSnapshotId(item.frozen);
   const activation = findActivation(state, item.scope.id, selected.plugin.name, nativeId);
+  const effectiveNamespaceSkills: SkillNamespaceMode = reapplyMatchingUpdate
+    ? (requestedNamespaceSkills ?? activation?.namespaceSkills ?? 'never')
+    : (requestedNamespaceSkills ?? 'never');
+  const namespaceChanged = (activation?.namespaceSkills ?? 'never') !== effectiveNamespaceSkills;
   if (item.host === null || item.observation === null) {
     return classified(operationId, 'desired-pair', item.scope, snapshotId, selected.plugin.name, nativeId, 'not-attempted', 'none', createLifecycleReason(
       'capability',
@@ -781,13 +792,13 @@ async function classifyDesired(
   } catch (error) {
     return defect(createLifecycleReason('internal', 'internal.defect', unknownErrorDiagnostic(error)));
   }
-  const decision = await selectPairRoute(item, selected.plugin, inventory, nativeId, operationId, attemptId, capabilityOperation, version, state.scopes.find(row => row.id === item.scope.id), activation);
+  const decision = await selectPairRoute(item, selected.plugin, inventory, nativeId, operationId, attemptId, capabilityOperation, version, state.scopes.find(row => row.id === item.scope.id), activation, false, effectiveNamespaceSkills);
   if (decision.kind === 'defect') return decision;
   if (decision.kind === 'gap') {
     // A byte-identical live prior needs no update primitive. Revalidate the
     // desired semantic projection on its exact existing route, never substitute
     // another route or use this path for explicit update/repair.
-    if (!reapplyMatchingUpdate && recordedRoute !== null && installation?.observedRoute === recordedRoute
+    if (!reapplyMatchingUpdate && !namespaceChanged && recordedRoute !== null && installation?.observedRoute === recordedRoute
       && priorKind(activation) === 'conforming' && activation?.pending === undefined
       && installation.ownership.kind === 'owned' && installation.ownership.scopeId === item.scope.id
       && installation.presence === 'present' && installation.activation === 'active' && installation.enablement === 'enabled'
@@ -796,7 +807,7 @@ async function classifyDesired(
       && installation.source?.immutableRevision === activation.sourceRevision
       && installation.source.type === sourceTypeOf(item.entry.source)
       && (item.scope.source.kind !== 'git' || installation.source.locator === item.scope.source.locator)) {
-      const unchanged = await selectPairRoute(item, selected.plugin, inventory, nativeId, operationId, attemptId, 'install', version, state.scopes.find(row => row.id === item.scope.id), activation, true);
+      const unchanged = await selectPairRoute(item, selected.plugin, inventory, nativeId, operationId, attemptId, 'install', version, state.scopes.find(row => row.id === item.scope.id), activation, true, effectiveNamespaceSkills);
       if (unchanged.kind === 'defect') return unchanged;
       if (unchanged.kind === 'selected' && unchanged.route === recordedRoute && !unchanged.provenanceRepair) {
         if (ignoredComponents !== undefined) for (const item of disposition?.ignored ?? []) console.error(item.warning);
@@ -821,7 +832,7 @@ async function classifyDesired(
     return classified(operationId, 'desired-pair', item.scope, snapshotId, selected.plugin.name, nativeId, 'retain-prior', recordedRoute,
       createLifecycleReason('capability', 'capability.unverified', 'route migration has no independently observed prior route', 'migration-prior-route'));
   }
-  const matchingBytes = !decision.provenanceRepair && sameBytes(activation, installation, selected.plugin)
+  const matchingBytes = !decision.provenanceRepair && !namespaceChanged && sameBytes(activation, installation, selected.plugin)
     && installation?.activation === 'active' && installation.enablement === 'enabled';
   const action = chosenAction(replacing, recordedRoute, decision.route, matchingBytes, reapplyMatchingUpdate);
   return classified(operationId, 'desired-pair', item.scope, snapshotId, selected.plugin.name, nativeId, action, decision.route, null, undefined, ignoredComponents);
@@ -912,6 +923,7 @@ async function selectPairRoute(
   recordedScope?: DeploymentScopeRecord,
   activation?: ActivationRecord,
   observeExistingOnly = false,
+  namespaceSkills?: SkillNamespaceMode,
 ): Promise<{ readonly kind: 'selected'; readonly route: 'native' | 'managed'; readonly provenanceRepair: boolean; readonly evidenceId: string } | { readonly kind: 'gap'; readonly reason: LifecycleReason } | Defect> {
   if (item.host === null || item.observation === null) {
     return { kind: 'gap', reason: createLifecycleReason('capability', 'capability.unverified', 'missing lifecycle adapter', 'lifecycle-adapter') };
@@ -943,6 +955,7 @@ async function selectPairRoute(
       relativePackagePath: plugin.relativeDir && plugin.relativeDir.length > 0 ? plugin.relativeDir : '.',
       snapshotFingerprint: item.frozen.snapshot.fingerprint,
       packageFingerprint: plugin.contentFingerprint,
+      ...(namespaceSkills === undefined || namespaceSkills === 'never' ? {} : { namespaceSkills }),
       inventory: admissionInventory,
     });
     const provenanceRepair = bindRecordedPriorSource(snapshot, item.scope, recordedScope, activation, item.observation.installations.find(row => row.nativeId === nativeId));
@@ -1172,6 +1185,7 @@ function frozenPlan(
     scopes,
     operations,
     ...(input.transportSource === undefined ? {} : { transportSource: input.transportSource }),
+    ...(input.namespaceSkills === undefined ? {} : { namespaceSkills: input.namespaceSkills }),
   };
 }
 

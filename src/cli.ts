@@ -39,6 +39,7 @@ import { serializeLegacyInstallOutcomes } from './legacy-install-outcome';
 import { createDeploymentScopeIdentity, type DeploymentScopeIdentity } from './deployment-scope';
 import { unknownErrorDiagnostic } from './error-diagnostic';
 import { captureNativeIdentity, type NativeIdentitySnapshot } from './native-identity';
+import { parseSkillNamespaceMode, type SkillNamespaceMode } from './skill-namespace';
 import packageJson from '../package.json' with { type: 'json' };
 
 const USAGE = `plugnz — install, diagnose and update agent plugins and MCP configs
@@ -46,12 +47,15 @@ const USAGE = `plugnz — install, diagnose and update agent plugins and MCP con
 usage: plugnz <verb> [options]
 
 verbs:
-  install [source] [--target <host>…] install a plugin (default source: current directory)
-  add <source> [--target <host>…] [--adopt-existing] install a plugin into each host's native store
+  install [source] [--target <host>…] [--namespace-skills[=auto|always|never]]
+                                    install a plugin (default source: current directory)
+  add <source> [--target <host>…] [--adopt-existing] [--namespace-skills[=auto|always|never]]
+                                    install a plugin into each host's native store
   doctor [--json]                   dead commands, shadowed entries, stale installs (read-only)
   pin [--target <host>] [--all]     rewrite bare commands to absolute paths for GUI hosts
                                     (default targets: the GUI hosts; --all for every host)
-  update [name] [--dry-run]         idempotent re-add from state.json; re-materializes
+  update [name] [--dry-run] [--namespace-skills[=auto|always|never]]
+                                    idempotent re-add from state.json; re-materializes
                                     copy-based hosts and re-applies recorded pins
   list                              list installed plugins per host
   remove <plugin>                   remove an installed plugin
@@ -84,11 +88,12 @@ interface VerbFlags {
   adoptExisting: boolean;
   instance: string | undefined;
   manifest: string | undefined;
+  namespaceSkills: SkillNamespaceMode | undefined;
   errors: string[];
 }
 
 function parseFlags(args: string[]): VerbFlags {
-  const flags: VerbFlags = { positionals: [], targets: [], plugins: [], all: false, dryRun: false, adoptExisting: false, instance: undefined, manifest: undefined, errors: [] };
+  const flags: VerbFlags = { positionals: [], targets: [], plugins: [], all: false, dryRun: false, adoptExisting: false, instance: undefined, manifest: undefined, namespaceSkills: undefined, errors: [] };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--target' || arg === '-t') {
@@ -109,6 +114,29 @@ function parseFlags(args: string[]): VerbFlags {
       flags.dryRun = true;
     } else if (arg === '--adopt-existing') {
       flags.adoptExisting = true;
+    } else if (arg !== undefined && arg.startsWith('--namespace-skills=')) {
+      const value = arg.slice('--namespace-skills='.length);
+      const parsed = parseSkillNamespaceMode(value);
+      if (parsed === undefined) {
+        flags.errors.push(`invalid --namespace-skills mode '${value}' (expected auto, always, or never)`);
+      } else if (flags.namespaceSkills !== undefined) {
+        flags.errors.push('--namespace-skills accepts one value');
+      } else {
+        flags.namespaceSkills = parsed;
+      }
+    } else if (arg === '--namespace-skills') {
+      if (flags.namespaceSkills !== undefined) {
+        flags.errors.push('--namespace-skills accepts one value');
+      } else {
+        const next = args[i + 1];
+        const parsed = next !== undefined ? parseSkillNamespaceMode(next) : undefined;
+        if (parsed !== undefined) {
+          flags.namespaceSkills = parsed;
+          i++;
+        } else {
+          flags.namespaceSkills = 'auto';
+        }
+      }
     } else if (arg === '--instance') {
       const value = args[i + 1];
       if (value !== undefined && !value.startsWith('-')) {
@@ -140,7 +168,7 @@ function selectPlugins<T extends { name: string }>(plugins: readonly T[], reques
   return { selected: requested.length === 0 ? [...plugins] : requested.map((name) => known.get(name)!) };
 }
 
-function rejectDisallowed(flags: VerbFlags, allowed: ReadonlySet<'target' | 'plugin' | 'all' | 'dryRun' | 'adoptExisting' | 'instance' | 'manifest'>): string | undefined {
+function rejectDisallowed(flags: VerbFlags, allowed: ReadonlySet<'target' | 'plugin' | 'all' | 'dryRun' | 'adoptExisting' | 'instance' | 'manifest' | 'namespaceSkills'>): string | undefined {
   if (flags.errors.length > 0) return flags.errors.join('; ');
   if (flags.targets.length > 0 && !allowed.has('target')) return '--target is not supported by this verb';
   if (flags.plugins.length > 0 && !allowed.has('plugin')) return '--plugin is only supported by add';
@@ -149,6 +177,7 @@ function rejectDisallowed(flags: VerbFlags, allowed: ReadonlySet<'target' | 'plu
   if (flags.adoptExisting && !allowed.has('adoptExisting')) return '--adopt-existing is only supported by add';
   if (flags.instance !== undefined && !allowed.has('instance')) return '--instance is not supported by this verb';
   if (flags.manifest !== undefined && !allowed.has('manifest')) return '--manifest is only supported by sync';
+  if (flags.namespaceSkills !== undefined && !allowed.has('namespaceSkills')) return '--namespace-skills is only supported by add and update';
   return undefined;
 }
 
@@ -844,7 +873,7 @@ function inactiveProfileAdd(source: string, profiles: readonly ConsumerProfile[]
 async function runAdd(argv: string[], mode: MutationOutputMode, defaultSource?: string): Promise<number> {
   const flags = parseFlags(argv);
   if (flags.positionals.length === 0 && defaultSource !== undefined) flags.positionals.push(defaultSource);
-  const disallowed = rejectDisallowed(flags, new Set(['target', 'plugin', 'dryRun', 'adoptExisting']));
+  const disallowed = rejectDisallowed(flags, new Set(['target', 'plugin', 'dryRun', 'adoptExisting', 'namespaceSkills']));
   if (disallowed !== undefined) return emitAddReport(usageReport('add', flags.dryRun, disallowed), mode);
   if (flags.positionals.length !== 1) {
     const diagnostic = flags.positionals.length === 0 ? 'missing source' : `unexpected argument: ${flags.positionals[1]}`;
@@ -933,6 +962,7 @@ async function runPlannerAdd(source: string, binding: SourceBinding, targets: re
     now: new Date().toISOString(),
     command: 'add',
     transportSource: source,
+    ...(flags.namespaceSkills === undefined ? {} : { namespaceSkills: flags.namespaceSkills }),
   });
   return parseLifecycleReport({
     ...executed.report,
@@ -986,7 +1016,9 @@ async function runWriterAdd(
   for (const pair of captured) {
     if (pair.failure !== null) continue;
     try {
-      if (pair.writer.preflightAdd !== undefined) await pair.writer.preflightAdd(pair.plugin, resolved);
+      if (pair.writer.preflightAdd !== undefined) {
+        await pair.writer.preflightAdd(pair.plugin, resolved, flags.namespaceSkills === undefined ? undefined : { namespaceSkills: flags.namespaceSkills });
+      }
       pair.disposition = pair.writer.addDisposition?.(pair.plugin);
       // A skipped pair never writes, but its truthful prior state still
       // requires a readable native store; corruption is a failure, not a skip.
@@ -1068,8 +1100,9 @@ async function runWriterAdd(
     }
     if (flags.dryRun) {
       try {
-        if (mode === 'json') await withLogsOnStderr(() => pair.writer.add(pair.plugin, resolved, { dryRun: true, adoptExisting: flags.adoptExisting }));
-        else await pair.writer.add(pair.plugin, resolved, { dryRun: true, adoptExisting: flags.adoptExisting });
+        const addOpts = { dryRun: true, adoptExisting: flags.adoptExisting, ...(flags.namespaceSkills === undefined ? {} : { namespaceSkills: flags.namespaceSkills }) };
+        if (mode === 'json') await withLogsOnStderr(() => pair.writer.add(pair.plugin, resolved, addOpts));
+        else await pair.writer.add(pair.plugin, resolved, addOpts);
         outcomes.push(outcomeFor(operation, { result: 'succeeded', changed: false, ignoredComponents }));
       } catch (error) {
         outcomes.push(outcomeFor(operation, { result: 'failed', changed: false, reason: reasonForError(error) }));
@@ -1105,9 +1138,10 @@ async function runWriterAdd(
     state = pendingState;
     let changed = false;
     try {
+      const addOpts = { dryRun: false, adoptExisting: flags.adoptExisting, ...(flags.namespaceSkills === undefined ? {} : { namespaceSkills: flags.namespaceSkills }) };
       const writerResult = mode === 'json'
-        ? await withLogsOnStderr(() => pair.writer.add(pair.plugin, resolved, { dryRun: false, adoptExisting: flags.adoptExisting }))
-        : await pair.writer.add(pair.plugin, resolved, { dryRun: false, adoptExisting: flags.adoptExisting });
+        ? await withLogsOnStderr(() => pair.writer.add(pair.plugin, resolved, addOpts))
+        : await pair.writer.add(pair.plugin, resolved, addOpts);
       changed = writerResult !== 'unchanged';
     } catch (error) {
       outcomes.push(outcomeFor(operation, {
@@ -1149,8 +1183,10 @@ async function runWriterAdd(
       sourceDir: pair.plugin.sourceDir ?? pair.plugin.dir,
       installedFingerprint,
       ...(pair.plugin.contentFingerprint === undefined ? {} : { fingerprint: pair.plugin.contentFingerprint }),
+      ...(flags.namespaceSkills !== undefined && flags.namespaceSkills !== 'never' ? { namespaceSkills: flags.namespaceSkills } : {}),
     };
     delete finalized.pending;
+    if (flags.namespaceSkills === undefined || flags.namespaceSkills === 'never') delete finalized.namespaceSkills;
     const finalizedState = state.map((record) => record === pending ? finalized : record);
     try {
       writeInstallLedger(finalizedState, finalized, resolved.snapshot.binding);
@@ -1438,6 +1474,7 @@ async function runRecordedLifecycleUpdate(flags: VerbFlags, state: LifecycleStat
     hosts: createLifecyclePlannerHosts(),
     now: new Date().toISOString(),
     command: 'update',
+    ...(flags.namespaceSkills === undefined ? {} : { namespaceSkills: flags.namespaceSkills }),
   });
   const report = parseLifecycleReport({
     ...executed.report,
@@ -2058,7 +2095,7 @@ export async function main(argv: string[]): Promise<number> {
   }
   if (verb === 'update') {
     const flags = parseFlags(args.slice(1));
-    const disallowed = rejectDisallowed(flags, new Set(['target', 'dryRun']));
+    const disallowed = rejectDisallowed(flags, new Set(['target', 'dryRun', 'namespaceSkills']));
     if (disallowed || flags.positionals.length > 1) {
       const report = usageReport('update', flags.dryRun, disallowed ?? `unexpected argument: ${flags.positionals[1]}`);
       printReport(report, mutationOutput);
@@ -2263,9 +2300,17 @@ export async function main(argv: string[]): Promise<number> {
     });
     let updateMutationStarted = false;
     try {
+      const updateOptions = {
+        dryRun: flags.dryRun,
+        state: updateState,
+        records: selectedPairs.map(({ record }) => record),
+        writers: selection.selected,
+        nativeIdentitySnapshots,
+        ...(flags.namespaceSkills === undefined ? {} : { namespaceSkills: flags.namespaceSkills }),
+      };
       const result = json
-        ? await withLogsOnStderr(() => runUpdate(undefined, { dryRun: flags.dryRun, state: updateState, records: selectedPairs.map(({ record }) => record), writers: selection.selected, nativeIdentitySnapshots }))
-        : await runUpdate(undefined, { dryRun: flags.dryRun, state: updateState, records: selectedPairs.map(({ record }) => record), writers: selection.selected, nativeIdentitySnapshots });
+        ? await withLogsOnStderr(() => runUpdate(undefined, updateOptions))
+        : await runUpdate(undefined, updateOptions);
       updateMutationStarted = result.mutationStarted;
       const groups = new Map<string, UpdateFinding[]>();
       let commandFailure: LifecycleReason | null = null;

@@ -6,6 +6,8 @@ import { parse as parseToml } from 'smol-toml';
 import { tmpdir } from 'node:os';
 import { createCapabilityEvidenceProfile, type CapabilityEvidenceProfile } from '../capability-evidence';
 import type { AddOptions, HostWriter, InstalledPlugin, PinOptions, PinOutcome } from '../host';
+import { shouldNamespaceSkills, type SkillNamespaceMode } from '../skill-namespace';
+import { namespaceStagedSkills } from '../skill-namespace-write';
 import type {
   ActivationPreparationCapture,
   CleanupDisposition,
@@ -71,6 +73,9 @@ export const grokWriter: HostWriter = {
       const stagedPlugin = join(stagedRoot, 'plugins', plugin.name);
       mkdirSync(dirname(stagedPlugin), { recursive: true }); cpSync(plugin.dir, stagedPlugin, { recursive: true });
       projectGrokSource(stagedPlugin);
+      if (shouldNamespaceSkills(opts?.namespaceSkills, false)) {
+        namespaceStagedSkills(stagedPlugin, plugin.name);
+      }
       const catalog = join(stagedRoot, '.grok-plugin', 'marketplace.json');
       mkdirSync(dirname(catalog), { recursive: true });
       writeFileSync(catalog, JSON.stringify({ name: basename(root), plugins: [{ name: plugin.name, source: `./plugins/${plugin.name}` }] }));
@@ -693,7 +698,7 @@ function discardStage(attemptId: string, operationId: string): void {
   rmSync(configPriorRecord(attemptId, operationId), { force: true });
 }
 
-function stageMarketplace(snapshot: { scopeId: string; nativeId: string; packageName: string; packageRoot: string; packageFingerprint: string; sourceType: string; immutableRevision: string; attemptId: string; operationId: string }): { stagingId: string; stagingRoot: string } {
+function stageMarketplace(snapshot: { scopeId: string; nativeId: string; packageName: string; packageRoot: string; packageFingerprint: string; sourceType: string; immutableRevision: string; attemptId: string; operationId: string; namespaceSkills?: SkillNamespaceMode }): { stagingId: string; stagingRoot: string } {
   const finalPath = lifecycleMarketplace(snapshot.scopeId, snapshot.nativeId);
   mkdirSync(dirname(finalPath), { recursive: true });
   const stage = mkdtempSync(join(dirname(finalPath), '.plgnz-grok-stage-'));
@@ -706,6 +711,9 @@ function stageMarketplace(snapshot: { scopeId: string; nativeId: string; package
     mkdirSync(dirname(stagedPlugin), { recursive: true });
     cpSync(snapshot.packageRoot, stagedPlugin, { recursive: true });
     projectGrokSource(stagedPlugin);
+    if (shouldNamespaceSkills(snapshot.namespaceSkills, false)) {
+      namespaceStagedSkills(stagedPlugin, snapshot.packageName);
+    }
     const catalog = join(stagedRoot, '.grok-plugin', 'marketplace.json');
     mkdirSync(dirname(catalog), { recursive: true });
     writeFileSync(catalog, JSON.stringify({ name: basename(finalPath), plugins: [{ name: snapshot.packageName, source: `./plugins/${snapshot.packageName}` }] }));

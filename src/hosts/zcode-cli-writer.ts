@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os';
 import { createCapabilityEvidenceProfile, type CapabilityEvidenceProfile, type CapabilityStatus } from '../capability-evidence';
 import { fingerprintInstallation, fingerprintTree } from '../fingerprint';
 import type { AddOptions, HostWriter, InstalledPlugin, PinOptions, PinOutcome } from '../host';
+import { shouldNamespaceSkills, type SkillNamespaceOption } from '../skill-namespace';
+import { namespaceStagedSkills } from '../skill-namespace-write';
 import type {
   CleanupDisposition,
   CleanupReference,
@@ -61,7 +63,7 @@ export const zcodeCliWriter: HostWriter = {
     const stagedMarket = join(stage, market); const stagedResources = join(stage, 'resources');
     const marketRoot = join(zcodeMarketplaceRoot(), market); const resourceRoot = join(zcodeResourceRoot(), market, fingerprint);
     try {
-      stagePackage(plugin, stagedMarket, stagedResources, resourceRoot, logicalId, nativeId, nativeVersion, fingerprint, resolved.sourceUri);
+      stagePackage(plugin, stagedMarket, stagedResources, resourceRoot, logicalId, nativeId, nativeVersion, fingerprint, resolved.sourceUri, opts?.namespaceSkills);
       rejectCommandCollisions(stagedMarket, nativeId, prior?.installPath);
       assertReplaceableOwnedRoots(marketRoot, resourceRoot, plugin.name, prior, logicalId, nativeId, resolved.sourceUri);
       if (prior !== undefined && prior.version === nativeVersion && readZcodeEnabledPluginIds().get(nativeId) === true && sameCandidate(prior, stagedMarket, stagedResources, resourceRoot, logicalId, nativeId, resolved.sourceUri, fingerprint)) return 'unchanged';
@@ -139,10 +141,13 @@ export function projectZcodePlugin(source: string, destination: string, resource
   assertNoSymlinks(target); assertNoSymlinks(ownedResources);
 }
 
-function stagePackage(plugin: PluginSource, market: string, resources: string, resourceLinkRoot: string, logicalId: string, nativeId: string, nativeVersion: string, fingerprint: string, source: string): void {
+function stagePackage(plugin: PluginSource, market: string, resources: string, resourceLinkRoot: string, logicalId: string, nativeId: string, nativeVersion: string, fingerprint: string, source: string, namespaceSkills?: SkillNamespaceOption): void {
   const packageRoot = join(market, 'plugins', plugin.name);
   mkdirSync(dirname(packageRoot), { recursive: true }); mkdirSync(resources, { recursive: true });
   projectZcodePlugin(plugin.dir, packageRoot, resources, resourceLinkRoot, logicalId, nativeId, nativeVersion, fingerprint, source);
+  if (shouldNamespaceSkills(namespaceSkills, false)) {
+    namespaceStagedSkills(packageRoot, plugin.name);
+  }
   writeFileSync(join(market, 'marketplace.json'), `${JSON.stringify({ name: nativeId.slice(nativeId.indexOf('@') + 1), plugins: [{ name: plugin.name, source: `./plugins/${plugin.name}` }] }, null, 2)}\n`);
 }
 
@@ -864,6 +869,9 @@ const zcodeCliLifecycleDefinition: LifecycleHostDefinition = {
     mkdirSync(dirname(pluginStage), { recursive: true });
     mkdirSync(resourcesStage, { recursive: true });
     projectZcodePlugin(snapshot.packageRoot, pluginStage, resourcesStage, resourceRoot, snapshot.nativeId, snapshot.nativeId, nativeVersion, snapshot.packageFingerprint, snapshot.immutableRevision);
+    if (shouldNamespaceSkills(snapshot.namespaceSkills, false)) {
+      namespaceStagedSkills(pluginStage, snapshot.packageName);
+    }
     const marker = readZcodeOwnership(pluginStage);
     if (marker === null) throw new Error('staged ZCode ownership is missing');
     writeFileSync(join(pluginStage, MARKER), `${JSON.stringify({ ...marker, scopeId: snapshot.scopeId, sourceType: snapshot.sourceType, sourceRevision: snapshot.immutableRevision, sourceLocator: snapshot.nativeGit?.locator ?? null }, null, 2)}\n`);

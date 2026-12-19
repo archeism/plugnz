@@ -9,6 +9,8 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, re
 import { dirname, join, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { AddOptions, HostWriter, InstalledPlugin, PinOptions, PinOutcome } from '../host';
+import { shouldNamespaceSkills, type SkillNamespaceOption } from '../skill-namespace';
+import { namespaceStagedSkills } from '../skill-namespace-write';
 import type { PluginSource, ResolvedSource } from '../source';
 import { tomlCommandMarkdown } from '../conversion';
 import { claudeCode, mcpCandidates, observeClaudeCodeVersion, pluginsDir } from './claude-code';
@@ -81,7 +83,7 @@ export const claudeCodeWriter: HostWriter = {
     if (!preserveNativeMarketplace) validateMarketplaceRegistration(marketplaces, marketplace, snapshotRoot, resolved.sourceUri, plugin, frozenSource);
     if (opts?.dryRun) {
       const stage = mkdtempSync(join(tmpdir(), 'plgnz-claude-dry-run-'));
-      try { stagePlugin(plugin.dir, stage, plugin.name, version); }
+      try { stagePlugin(plugin.dir, stage, plugin.name, version, opts?.namespaceSkills); }
       finally { rmSync(stage, { recursive: true, force: true }); }
       console.log(`[claude-code] would activate directory: ${target}`);
       console.log(`[claude-code] would update registry: ${registryFile}`);
@@ -94,7 +96,7 @@ export const claudeCodeWriter: HostWriter = {
     const wrapperSnapshot = ownedWrapper === undefined ? undefined : snapshotDirectory(ownedWrapper);
     let durable = false;
     try {
-      stagePlugin(plugin.dir, stage, plugin.name, version);
+      stagePlugin(plugin.dir, stage, plugin.name, version, opts?.namespaceSkills);
       const nextMarketplaces = preserveNativeMarketplace ? undefined : marketplacesWithLocalSource(marketplaces, marketplace, snapshotRoot, resolved.sourceUri, plugin, frozenSource);
       writeFileSync(join(stage, OWNERSHIP), JSON.stringify({ source: resolved.sourceUri, pluginId: id, fingerprint: plugin.contentFingerprint ?? '', ...(preserveNativeMarketplace ? { adopted: true } : {}) }));
       const unchanged = existing !== null && existing.fingerprint === (plugin.contentFingerprint ?? '') && sameTree(stage, target);
@@ -203,9 +205,18 @@ export const claudeCodeWriter: HostWriter = {
   },
 };
 
-function stagePlugin(source: string, stage: string, fallbackName: string, fallbackVersion: string): void {
+function stagePlugin(
+  source: string,
+  stage: string,
+  fallbackName: string,
+  fallbackVersion: string,
+  namespaceSkills?: SkillNamespaceOption,
+): void {
   cpSync(source, stage, { recursive: true });
   assertNoSymlinks(stage);
+  if (shouldNamespaceSkills(namespaceSkills, false)) {
+    namespaceStagedSkills(stage, fallbackName);
+  }
   if (!hasAuthoredNativeHookManifest(stage, '.claude-plugin/plugin.json')) {
     compilePortableHooksInStage(portableHookAdapter, stage);
   }
@@ -934,6 +945,7 @@ function claudeCodeLifecycleDefinition(contracts: readonly ClaudeNativeRemoteUpd
         stagingRoot,
         request.snapshot.packageName,
         slotVersion(request.snapshot.inventory.package.version, request.snapshot.immutableRevision),
+        request.snapshot.namespaceSkills,
       );
       return { stagingId: `${request.snapshot.attemptId}:${request.snapshot.operationId}`, stagingRoot };
     },
@@ -1028,6 +1040,9 @@ function nativeProjection(
   detectedVersion: string | undefined,
 ): NativeProjectionData {
   if ('snapshot' in request) {
+    if (shouldNamespaceSkills(request.snapshot.namespaceSkills, false)) {
+      return { kind: 'requires-managed', reasonId: 'skill-namespace-projection' };
+    }
     if (request.snapshot.inventory.portableAgents) {
       return { kind: 'requires-managed', reasonId: 'portable-agent-model-projection' };
     }

@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { createCapabilityEvidenceProfile, type CapabilityEvidenceProfile } from '../capability-evidence';
 import { fingerprintTree } from '../fingerprint';
 import type { AddOptions, HostWriter, InstalledPlugin, PinOptions, PinOutcome, RemoveOptions } from '../host';
+import { shouldNamespaceSkills, type SkillNamespaceOption } from '../skill-namespace';
+import { namespaceStagedSkills } from '../skill-namespace-write';
 import type {
   ActivationTransitionObservation,
   LifecycleHostDefinition,
@@ -91,7 +93,7 @@ export const kimiWriter: HostWriter = {
     const stageRoot = mkdtempSync(join(opts?.dryRun ? tmpdir() : (mkdirSync(root, { recursive: true }), root), '.plgnz-kimi-stage-'));
     const stage = join(stageRoot, id);
     try {
-      stagePlugin(plugin.dir, stage, id);
+      stagePlugin(plugin.dir, stage, id, opts?.namespaceSkills);
       writeFileSync(join(stage, MARKER), JSON.stringify({ source: resolved.sourceUri, pluginId: ownedId, fingerprint: plugin.contentFingerprint ?? '' } satisfies Ownership));
       const prior = readRegistry(registryFile);
       const priorRow = prior.plugins.find(row => row.id === id);
@@ -201,13 +203,16 @@ function restoreRegistryRow(registryFile: string, id: string, reference: string)
 }
 function isObject(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
 
-function stagePlugin(source: string, stage: string, expectedName: string): void {
+function stagePlugin(source: string, stage: string, expectedName: string, namespaceSkills?: SkillNamespaceOption): void {
   assertNoSymlinks(source); cpSync(source, stage, { recursive: true });
-  projectStagedKimi(stage, expectedName);
+  projectStagedKimi(stage, expectedName, namespaceSkills);
 }
-function projectStagedKimi(stage: string, expectedName: string): void {
+function projectStagedKimi(stage: string, expectedName: string, namespaceSkills?: SkillNamespaceOption): void {
   pruneExcludedAgents(stage);
   normalizeCommandSources(stage);
+  if (shouldNamespaceSkills(namespaceSkills, false)) {
+    namespaceStagedSkills(stage, expectedName);
+  }
   const manifest = readSourceManifest(stage);
   validateKimiRootManifest(manifest, expectedName);
   const skills = join(stage, 'skills'); if (existsSync(skills) && !statSync(skills).isDirectory()) throw new Error(`Kimi skills path is not a directory: ${skills}`);
@@ -482,7 +487,7 @@ export const kimiLifecycle: LifecycleHostDefinition = {
     return { stagingId: `${request.snapshot.attemptId}:${request.snapshot.operationId}`, stagingRoot };
   },
   applyLifecycleDirectives: async (projection) => {
-    projectStagedKimi(projection.stagingRoot, projection.packageName);
+    projectStagedKimi(projection.stagingRoot, projection.packageName, projection.snapshot.namespaceSkills);
     writeFileSync(join(projection.stagingRoot, MARKER), JSON.stringify({
       source: projection.sourceLocator ?? `local:${projection.sourceRevision}`,
       pluginId: projection.nativeId,

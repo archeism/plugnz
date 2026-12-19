@@ -2,6 +2,8 @@
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import type { HostWriter } from '../host';
+import { shouldNamespaceSkills, type SkillNamespaceOption } from '../skill-namespace';
+import { namespaceStagedSkills } from '../skill-namespace-write';
 import { createCapabilityEvidenceProfile } from '../capability-evidence';
 import { PACKAGE_SEMANTICS } from '../semantic-inventory';
 import { fingerprintTree } from '../fingerprint';
@@ -134,9 +136,12 @@ function owned(target: LifecycleTargetIdentity, nativeId: string, scopeId: strin
   if (fullTreeHash(path, true) !== marker.nativeFingerprint) throw new Error(`OpenClaw owned bundle ${nativeId} contains edited or foreign resources`);
   return marker;
 }
-function compile(source: string, stage: string, nativeId: string): void {
+function compile(source: string, stage: string, nativeId: string, namespaceSkills?: SkillNamespaceOption): void {
   for (const manifest of ['.codex-plugin/plugin.json', '.claude-plugin/plugin.json', '.cursor-plugin/plugin.json', 'openclaw.plugin.json']) if (existsSync(join(source, manifest))) throw new Error('OpenClaw Agent projection refuses authored competing native bundle formats');
   copyTree(source, stage);
+  if (shouldNamespaceSkills(namespaceSkills, false)) {
+    namespaceStagedSkills(stage, nativeId);
+  }
   const file = join(stage, 'plugin.json'), manifest = object(JSON.parse(readFileSync(file, 'utf8')), 'Agent Plugin manifest');
   if (manifest.name !== nativeId || (manifest.$schema !== undefined && manifest.$schema !== AGENT_SCHEMA)) throw new Error('OpenClaw Agent Plugin manifest identity/schema mismatch');
   for (const name of ['mcpServers', 'mcp', 'commands', 'agents', 'hooks', 'permissions']) if (manifest[name] !== undefined) throw new Error(`OpenClaw native Agent bundle does not map manifest ${name}`);
@@ -242,7 +247,7 @@ const definition: LifecycleHostDefinition = {
     safePath(openclawInstanceIdentity(snapshot.target).root, stage);
     if (request.pins.length) throw new Error('OpenClaw Agent bundle MCP commands cannot be rewritten to absolute executable pins');
     mkdirSync(dirname(root), { recursive: true }); mkdirSync(root); chmodSync(root, 0o700); if (existsSync(stage)) throw new Error('OpenClaw operation already has a stage');
-    compile(snapshot.packageRoot, stage, snapshot.nativeId);
+    compile(snapshot.packageRoot, stage, snapshot.nativeId, snapshot.namespaceSkills);
     const marker: OpenClawOwnership = { pluginId: snapshot.nativeId, scopeId: snapshot.scopeId, sourceType: snapshot.sourceType, sourceRevision: snapshot.immutableRevision, sourceLocator: snapshot.nativeGit?.locator ?? null, fingerprint: snapshot.packageFingerprint, nativeFingerprint: fullTreeHash(stage, true), allowWasPresent: readOpenClawOwnership(pathOf(snapshot.target, snapshot.nativeId))?.allowWasPresent ?? allow(config(snapshot.target)).includes(snapshot.nativeId) };
     const mode = lstatSync(stage).mode & 0o7777; try { chmodSync(stage, mode | 0o200); writeFileSync(join(stage, OPENCLAW_MARKER), JSON.stringify(marker)); } finally { chmodSync(stage, mode); } return { stagingId: `sha256:${fingerprintTree(stage)}`, stagingRoot: stage };
   },

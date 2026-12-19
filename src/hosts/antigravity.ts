@@ -204,6 +204,7 @@ export function readAntigravityOwnershipMarketplace(dir: string, entry: string):
 export const antigravity: HostReader = {
   id: 'antigravity',
   gui: true,
+  collapsesSkillNamespace: true,
 
   detect(): boolean {
     return locateAntigravityProbeBinary().kind === 'path'

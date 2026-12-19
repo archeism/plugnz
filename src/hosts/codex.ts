@@ -150,6 +150,7 @@ function comparePrerelease(left: string, right: string): number {
 export const codex: HostReader = {
   id: 'codex',
   gui: false,
+  collapsesSkillNamespace: false,
 
   detect(): boolean {
     return existsSync(codexHome()) || probeCodexVersion().kind === 'detected';

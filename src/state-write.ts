@@ -82,6 +82,7 @@ export function withLegacyWriterRecord(state: LifecycleStateV2, record: InstallR
       },
     }),
     pins,
+    ...(record.namespaceSkills === undefined ? {} : { namespaceSkills: record.namespaceSkills }),
     ...(record.installedAt === undefined ? {} : { activatedAt: record.installedAt, updatedAt: record.installedAt }),
     ...(createdAt === undefined ? {} : { createdAt }),
   };

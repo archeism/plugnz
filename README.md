@@ -4,13 +4,15 @@ Open-source installer **and doctor** for agent plugins (Agent Plugins / OpenPlug
 
 ```
 npx plugnz install                        # current directory; compiles portable hooks
-npx plugnz add <plugin-dir-or-marketplace-or-git-url>  # native plugin stores
+npx plugnz add <plugin-dir-or-marketplace-or-git-url> [--namespace-skills[=auto|always|never]]  # native plugin stores
 npx plugnz doctor                          # dead commands, shadowed entries, stale installs
 npx plugnz pin                             # absolute command paths for GUI hosts
-npx plugnz update                          # re-add from the recorded source, re-pin
+npx plugnz update [--namespace-skills[=auto|always|never]]  # re-add from the recorded source, re-pin
 npx plugnz sync --manifest desired.json    # converge complete Desired sets; retire owned orphans
 npx plugnz scopes --json                   # inspect recorded sources, scopes and retained history
 ```
+
+**Skill namespacing (`--namespace-skills`):** Hosts whose native plugin loader collapses plugin skill names into a flat bare namespace (such as `antigravity`) can suffer name collisions across plugins. Pass `--namespace-skills` (shorthand for `--namespace-skills=auto`) on `add`, `install`, or `update` to prefix staged skill directories and `SKILL.md` frontmatter `name:` fields as `<plugin>-<skill>` on hosts with `collapsesSkillNamespace: true`, while leaving hosts that natively namespace `<plugin>:<skill>` (`claude-code`, `codex`) bare. Pass `--namespace-skills=always` to prefix on every target host, or `--namespace-skills=never` (default) to keep bare names. The recorded mode is preserved across `update` unless explicitly overridden.
 
 `pin` rewrites a plugin's bare stdio `command` to the absolute path it resolves
 to right now — a macOS GUI host like Cursor starts with no shell PATH, so a

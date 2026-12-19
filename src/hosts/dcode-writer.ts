@@ -3,6 +3,8 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, re
 import { basename, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { AddOptions, HostWriter, InstalledPlugin, PinOptions, PinOutcome } from '../host';
+import { shouldNamespaceSkills, type SkillNamespaceOption } from '../skill-namespace';
+import { namespaceStagedSkills } from '../skill-namespace-write';
 import type { PluginSource, ResolvedSource } from '../source';
 import { pinPluginMcpFiles } from '../mcp-write';
 import { CryptoHasher, spawnSync } from '../runtime';
@@ -249,7 +251,7 @@ const dcodeDefinition: LifecycleHostDefinition = {
     if (existsSync(stagingRoot)) throw new Error('dcode preparation stage already exists');
     mkdirSync(stagingRoot, { recursive: true });
     const manifest = declaredManifest(request.snapshot.packageRoot, request.snapshot.packageName);
-    try { stagePlugin(request.snapshot.packageRoot, stagingRoot, request.snapshot.packageName, manifest.version); }
+    try { stagePlugin(request.snapshot.packageRoot, stagingRoot, request.snapshot.packageName, manifest.version, request.snapshot.namespaceSkills); }
     catch (error) { rmSync(dir, { recursive: true, force: true }); throw error; }
     return { stagingRoot, stagingId: `${request.snapshot.attemptId}:${request.snapshot.operationId}` };
   },
@@ -463,7 +465,7 @@ export const dcodeWriter: HostWriter = {
     if (!opts?.dryRun) mkdirSync(managedRoot, { recursive: true });
     const stage = mkdtempSync(join(stageParent, '.plgnz-dcode-stage-'));
     try {
-      stagePlugin(plugin.dir, stage, plugin.name, manifest.version);
+      stagePlugin(plugin.dir, stage, plugin.name, manifest.version, opts?.namespaceSkills);
       forceAutoUpdateOff(stage);
       pinPluginMcpFiles(stage, dcodeMcpCandidates(), { dryRun: false });
       const projected = projectionDigest(stage);
@@ -646,13 +648,16 @@ function declaredManifest(dir: string, expectedName: string): ManifestIdentity &
   return { name: expectedName, version: parsed.version };
 }
 
-function stagePlugin(source: string, stage: string, name: string, version: string): void {
+function stagePlugin(source: string, stage: string, name: string, version: string, namespaceSkills?: SkillNamespaceOption): void {
   assertNoSymlinks(source);
   cpSync(source, stage, { recursive: true });
   assertNoSymlinks(stage);
   const manifest = declaredManifest(stage, name);
   if (manifest.version !== version) throw new Error(`dcode manifest identity does not match ${name}`);
   projectDcodeManualSkills(stage, name, manualSkillsEnabled());
+  if (shouldNamespaceSkills(namespaceSkills, false)) {
+    namespaceStagedSkills(stage, name);
+  }
 }
 
 function forceAutoUpdateOff(dir: string): void {

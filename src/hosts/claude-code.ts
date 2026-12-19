@@ -100,6 +100,7 @@ function userConfigFile(): string {
 export const claudeCode: HostReader = {
   id: 'claude-code',
   gui: false,
+  collapsesSkillNamespace: false,
 
   detect(): boolean {
     return existsSync(claudeCodeRoot()) || hasCurrentClaudeCodeBinary();

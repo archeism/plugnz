@@ -20,6 +20,7 @@ import {
 import { CryptoHasher } from './runtime';
 import { parseSerializedLifecycleOperation, type SerializedLifecycleOperation } from './lifecycle-operation-record';
 import { parseLegacyAdoptions, type LegacyAdoptions } from './legacy-adoption-record';
+import { SKILL_NAMESPACE_MODES, type SkillNamespaceMode } from './skill-namespace';
 
 export type { PersistedTargetIdentity } from './target-identity';
 
@@ -111,6 +112,8 @@ export interface ActivationRecord {
   readbackState: 'verified' | 'pending' | 'failed' | 'unverified';
   pending?: PendingOperationRecord;
   pins: string[];
+  /** Skill-namespacing mode applied for this activation (omitted when `'never'`). */
+  namespaceSkills?: SkillNamespaceMode;
   activatedAt?: string;
   readbackAt?: string;
   createdAt?: string;
@@ -211,9 +214,11 @@ export interface InstallRecord {
   ownership?: string;
   /** Durable version 1 intent. */
   pending?: 'install' | 'remove';
+  /** Skill-namespacing mode applied for this install (omitted when `'never'`). */
+  namespaceSkills?: SkillNamespaceMode;
 }
 
-const V1_RECORD_FIELDS = new Set(['host', 'id', 'source', 'sourceSha', 'installedAt', 'pins', 'fingerprint', 'sourceDir', 'installedFingerprint', 'ownership', 'pending']);
+const V1_RECORD_FIELDS = new Set(['host', 'id', 'source', 'sourceSha', 'installedAt', 'pins', 'fingerprint', 'sourceDir', 'installedFingerprint', 'ownership', 'pending', 'namespaceSkills']);
 /** A verified creation or adoption proof is necessary, but not sufficient, for pruning. */
 export function hasRetirementAuthority(activation: Pick<ActivationRecord, 'ownership'>): boolean {
   return activation.ownership.kind === 'created' || activation.ownership.kind === 'adopted';
@@ -349,6 +354,7 @@ function parseV1Install(value: unknown, index: number): InstallRecord {
   optionalLegacyString(rec['installedFingerprint'], 'installedFingerprint');
   optionalLegacyString(rec['ownership'], 'ownership');
   if (rec['pending'] !== undefined && rec['pending'] !== 'install' && rec['pending'] !== 'remove') invalid('pending must be install or remove');
+  if (rec['namespaceSkills'] !== undefined) oneOf(rec['namespaceSkills'], SKILL_NAMESPACE_MODES, 'namespaceSkills');
   const record: InstallRecord = { host, id, source, sourceSha };
   if (typeof rec['installedAt'] === 'string') record.installedAt = rec['installedAt'];
   if (pins !== undefined && pins.length > 0) record.pins = pins;
@@ -357,6 +363,9 @@ function parseV1Install(value: unknown, index: number): InstallRecord {
   if (typeof rec['installedFingerprint'] === 'string') record.installedFingerprint = rec['installedFingerprint'];
   if (typeof rec['ownership'] === 'string') record.ownership = rec['ownership'];
   if (rec['pending'] === 'install' || rec['pending'] === 'remove') record.pending = rec['pending'];
+  if (rec['namespaceSkills'] === 'auto' || rec['namespaceSkills'] === 'always' || rec['namespaceSkills'] === 'never') {
+    record.namespaceSkills = rec['namespaceSkills'];
+  }
   return record;
 }
 
@@ -403,6 +412,7 @@ function importV1(records: InstallRecord[]): LifecycleStateV2 {
         } satisfies PendingOperationRecord,
       }),
       pins: sortedUnique(record.pins ?? []),
+      ...(record.namespaceSkills === undefined ? {} : { namespaceSkills: record.namespaceSkills }),
       ...(validTimestamp(record.installedAt) ? { activatedAt: record.installedAt, createdAt: record.installedAt, updatedAt: record.installedAt } : {}),
     });
     if (attemptId !== undefined) {
@@ -453,6 +463,7 @@ function projectV2(state: LifecycleStateV2): InstallRecord[] {
       ownership: activation.ownership.kind === 'legacy-claim' ? 'legacy-unverified' : 'plgnz',
       installedAt: activation.activatedAt,
       pending: activation.pending === undefined ? undefined : pendingV1(activation.pending.operation),
+      namespaceSkills: activation.namespaceSkills,
     };
     if (scope.source.kind === 'local' && activation.sourceRelativeDir !== undefined) record.sourceDir = join(scope.source.locator, activation.sourceRelativeDir);
     if (scope.source.kind === 'git') {
@@ -541,7 +552,7 @@ function validateDesiredPackage(value: unknown, label: string): DesiredPackageRe
 
 function validateActivation(value: unknown, label: string): ActivationRecord {
   const rec = asObject(value, label);
-  exactFields(rec, ['scopeId', 'packageId', 'nativeId', 'sourceRelativeDir', 'sourceRevision', 'route', 'ownership', 'fingerprints', 'activationState', 'readbackState', 'pending', 'pins', 'activatedAt', 'readbackAt', 'createdAt', 'updatedAt'], 'activation');
+  exactFields(rec, ['scopeId', 'packageId', 'nativeId', 'sourceRelativeDir', 'sourceRevision', 'route', 'ownership', 'fingerprints', 'activationState', 'readbackState', 'pending', 'pins', 'namespaceSkills', 'activatedAt', 'readbackAt', 'createdAt', 'updatedAt'], 'activation');
   requiredString(rec['scopeId'], `${label}.scopeId`);
   requiredString(rec['packageId'], `${label}.packageId`);
   requiredString(rec['nativeId'], `${label}.nativeId`);
@@ -557,6 +568,7 @@ function validateActivation(value: unknown, label: string): ActivationRecord {
   const pending = rec['pending'] === undefined ? undefined : validatePending(rec['pending'], `${label}.pending`);
   const pins = stringArray(rec['pins'], `${label}.pins`);
   sortedUniqueRequired(pins, `${label}.pins`, true);
+  if (rec['namespaceSkills'] !== undefined) oneOf(rec['namespaceSkills'], SKILL_NAMESPACE_MODES, `${label}.namespaceSkills`);
   optionalTimestamp(rec['activatedAt'], `${label}.activatedAt`);
   optionalTimestamp(rec['readbackAt'], `${label}.readbackAt`);
   optionalTimestamp(rec['createdAt'], `${label}.createdAt`);

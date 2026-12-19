@@ -48,6 +48,8 @@ import { recordedPriorSource } from '../prior-source-proof';
 import { CryptoHasher, spawnSync } from '../runtime';
 import { PACKAGE_SEMANTICS, type PackageSemantic, type SourceType } from '../semantic-inventory';
 import { homeRoot } from '../paths';
+import { shouldNamespaceSkills, type SkillNamespaceOption } from '../skill-namespace';
+import { namespaceStagedSkills } from '../skill-namespace-write';
 import type { PluginSource, ResolvedSource } from '../source';
 import {
   ANTIGRAVITY_OWNERSHIP_FILE,
@@ -282,7 +284,7 @@ const antigravityLifecycleDefinition: LifecycleHostDefinition = {
     const stagingRoot = resolve(join(preparation, 'stage'));
     rmSync(stagingRoot, { recursive: true, force: true });
     mkdirSync(preparation, { recursive: true });
-    stagePlugin(request.snapshot.packageRoot, stagingRoot, request.snapshot.nativeId);
+    stagePlugin(request.snapshot.packageRoot, stagingRoot, request.snapshot.nativeId, request.snapshot.namespaceSkills);
     writeOwnership(stagingRoot, lifecycleMarker(request));
     return {
       stagingId: operationKey(request.snapshot.attemptId, request.snapshot.operationId),
@@ -455,7 +457,7 @@ export const antigravityWriter: HostWriter = {
     if (!opts?.dryRun) mkdirSync(storeBase, { recursive: true });
     const stage = mkdtempSync(join(opts?.dryRun ? tmpdir() : storeBase, '.plgnz-antigravity-stage-'));
     try {
-      stagePlugin(plugin.dir, stage, id);
+      stagePlugin(plugin.dir, stage, id, opts?.namespaceSkills);
       await pinPluginMcpFiles(stage, antigravityMcpCandidates(), { dryRun: false });
       writeOwnership(stage, { source: resolved.sourceUri, pluginId: ownershipId, fingerprint: plugin.contentFingerprint ?? '' });
 
@@ -769,7 +771,12 @@ function lifecycleMarker(request: {
   };
 }
 
-function stagePlugin(sourceDir: string, stagingRoot: string, nativeId: string): void {
+function stagePlugin(
+  sourceDir: string,
+  stagingRoot: string,
+  nativeId: string,
+  namespaceSkills?: SkillNamespaceOption,
+): void {
   assertNoSymlinks(sourceDir);
   mkdirSync(stagingRoot, { recursive: true });
 
@@ -778,6 +785,10 @@ function stagePlugin(sourceDir: string, stagingRoot: string, nativeId: string): 
   const dropForeignHooksJson = nativeRootHooks || portableHooks;
 
   copyTreeForAntigravity(sourceDir, stagingRoot, { nativeRootHooks, dropForeignHooksJson }, '');
+
+  if (shouldNamespaceSkills(namespaceSkills, true)) {
+    namespaceStagedSkills(stagingRoot, nativeId);
+  }
 
   const normalizedManifest = buildFilteredAntigravityManifest(sourceDir, nativeId);
   writeFileSync(join(stagingRoot, 'plugin.json'), `${JSON.stringify(normalizedManifest, null, 2)}\n`);

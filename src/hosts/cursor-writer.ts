@@ -8,6 +8,8 @@ import { fingerprintTree } from '../fingerprint';
 import { resolveLegacyV1MarkerScopeId } from '../legacy-claim-ownership';
 import { recordedPriorSource } from '../prior-source-proof';
 import type { AddOptions, HostWriter, InstalledPlugin, PinOptions, PinOutcome } from '../host';
+import { shouldNamespaceSkills, type SkillNamespaceOption } from '../skill-namespace';
+import { namespaceStagedSkills } from '../skill-namespace-write';
 import type {
   CleanupDisposition,
   CleanupReference,
@@ -85,7 +87,7 @@ export const cursorWriter: HostWriter = {
     if (!opts?.dryRun) mkdirSync(root, { recursive: true });
     const stage = mkdtempSync(join(opts?.dryRun ? tmpdir() : root, '.plgnz-cursor-stage-'));
     try {
-      stagePlugin(plugin.dir, stage, id);
+      stagePlugin(plugin.dir, stage, id, opts?.namespaceSkills);
       // Preserve an unresolved bare command for the existing read-only `pin`
       // diagnosis path; activation must not rewrite it into a guessed command.
       await pinPluginMcpFiles(stage, mcpCandidates(), { dryRun: false });
@@ -132,11 +134,14 @@ export const cursorWriter: HostWriter = {
   },
 };
 
-function stagePlugin(source: string, stage: string, expectedName: string): void {
+function stagePlugin(source: string, stage: string, expectedName: string, namespaceSkills?: SkillNamespaceOption): void {
   assertNoSymlinks(source);
   cpSync(source, stage, { recursive: true });
   pruneExcludedAgents(stage);
   projectCommandsToSkills(stage);
+  if (shouldNamespaceSkills(namespaceSkills, false)) {
+    namespaceStagedSkills(stage, expectedName);
+  }
   ensureCursorManifest(stage, expectedName);
   validateStage(stage, expectedName);
 }
@@ -506,7 +511,7 @@ const cursorLifecycleDefinition: LifecycleHostDefinition = {
     const stagingRoot = resolve(join(preparation, 'stage'));
     rmSync(stagingRoot, { recursive: true, force: true });
     mkdirSync(preparation, { recursive: true });
-    stagePlugin(request.snapshot.packageRoot, stagingRoot, request.snapshot.nativeId);
+    stagePlugin(request.snapshot.packageRoot, stagingRoot, request.snapshot.nativeId, request.snapshot.namespaceSkills);
     writeOwnership(stagingRoot, lifecycleMarker(request));
     return { stagingId: operationKey(request.snapshot.attemptId, request.snapshot.operationId), stagingRoot };
   },

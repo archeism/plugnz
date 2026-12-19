@@ -6,6 +6,7 @@ import type {
   SourceType,
 } from './semantic-inventory';
 import type { PersistedTargetContextValue } from './target-identity';
+import type { SkillNamespaceMode } from './skill-namespace';
 
 declare const routeDecisionBrand: unique symbol;
 declare const targetObservationBrand: unique symbol;
@@ -248,6 +249,8 @@ export interface FrozenPackageSnapshotInput {
   readonly nativeGit?: NativeGitSnapshotDescriptor;
   /** Marketplace collection that authored this package, when the Source is a collection. */
   readonly collectionName?: string;
+  /** Skill-namespacing mode for hosts that collapse plugin skill namespaces. */
+  readonly namespaceSkills?: SkillNamespaceMode;
   readonly inventory: PackageSemanticInventory;
 }
 

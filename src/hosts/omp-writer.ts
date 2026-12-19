@@ -6,6 +6,8 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, re
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { AddOptions, HostWriter, InstalledPlugin, PinOptions, PinOutcome } from '../host';
+import { shouldNamespaceSkills } from '../skill-namespace';
+import { namespaceStagedSkills } from '../skill-namespace-write';
 import type { PluginSource, ResolvedSource } from '../source';
 import { createCapabilityEvidenceProfile, type CapabilityEvidenceProfile, type CapabilityStatus } from '../capability-evidence';
 import { projectPluginForOmp } from '../conversion';
@@ -88,6 +90,9 @@ export const ompWriter: HostWriter = {
     const stage = mkdtempSync(join(stageParent, '.plgnz-omp-package-'));
     try {
       projectPluginForOmp(plugin.dir, stage, { packageName, version, activeRoot: target, namespace: plugin.name });
+      if (shouldNamespaceSkills(opts?.namespaceSkills, false)) {
+        namespaceStagedSkills(stage, plugin.name);
+      }
       writeFileSync(join(stage, MARKER), JSON.stringify({ source: resolved.sourceUri, pluginId: id, fingerprint: plugin.contentFingerprint ?? '', packageName, projection: fingerprintSourceTree(stage, [MARKER]) } satisfies Ownership));
       const unchanged = owner !== null && owner.fingerprint === (plugin.contentFingerprint ?? '') && sameTree(stage, target) && linkPointsTo(link, target) && lockEnabled(lockPlugins[packageName]);
       if (opts?.dryRun) return unchanged ? 'unchanged' : undefined;
@@ -469,6 +474,9 @@ const ompLifecycleDefinition: LifecycleHostDefinition = {
     const stage = join(parent, 'stage');
     rmSync(stage, { recursive: true, force: true });
     projectPluginForOmp(request.snapshot.packageRoot, stage, { packageName: npm, version, activeRoot: managedPackageDir(nativeId), namespace: plugin });
+    if (shouldNamespaceSkills(request.snapshot.namespaceSkills, false)) {
+      namespaceStagedSkills(stage, plugin);
+    }
     if (compilePortableHooksInStage(portableHookAdapter, stage)) registerProjectedExtension(stage, 'omp', './extension.mjs');
     const locator = request.snapshot.sourceType === 'git' ? request.snapshot.nativeGit?.locator ?? null : null;
     writeFileSync(join(stage, MARKER), JSON.stringify({

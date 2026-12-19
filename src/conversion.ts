@@ -14,6 +14,7 @@ import { projectCodexAgents } from './hosts/codex-agents';
 import { projectOmpAgents } from './hosts/omp-agents';
 
 import { yamlParse, yamlStringify } from './yaml';
+import { namespaceStagedSkills } from './skill-namespace-write';
 
 
 interface Command {
@@ -178,7 +179,7 @@ function stripOmpInvocationMetadata(path: string, parsed: Record<string, unknown
  * handler queues the expanded prompt through PluginContext.inject_message;
  * it never prints a prompt as if that had started a model turn.
  */
-export function projectPluginForHermes(sourceDir: string, destinationDir: string, companionDir?: string): void {
+export function projectPluginForHermes(sourceDir: string, destinationDir: string, companionDir?: string, namespaceSkills = false): void {
   const source = resolve(sourceDir);
   const destination = resolve(destinationDir);
   if (!existsSync(source) || !statSync(source).isDirectory()) throw new Error(`plugin source is not a directory: ${source}`);
@@ -192,6 +193,7 @@ export function projectPluginForHermes(sourceDir: string, destinationDir: string
     const commands = discoverCommands(source);
     validateClaudeNativeSemantics(source, commands);
     const pluginId = readPackageName(source);
+    if (namespaceSkills) namespaceStagedSkills(stage, pluginId);
     projectHermesPersonas(stage);
     const skills = projectHermesSkills(stage);
     if (commands.length > 0 || skills.length > 0) {

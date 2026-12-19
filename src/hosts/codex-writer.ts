@@ -24,6 +24,8 @@ import { codexMarketplaceMetadataFile, codexMarketplaceSourceFingerprint } from 
 import { legacyV1MarkerMatchesScope, resolveLegacyV1MarkerScopeId } from '../legacy-claim-ownership';
 import { capturePriorSourceRepair, priorSourceRepairAllows, recordedPriorSource, releasePriorSourceRepair, type PriorSourceProof } from '../prior-source-proof';
 import type { AddOptions, HostWriter, InstalledPlugin, PinOptions, PinOutcome } from '../host';
+import { shouldNamespaceSkills } from '../skill-namespace';
+import { namespaceStagedSkills } from '../skill-namespace-write';
 import type {
   ActivationPreparationCapture,
   CleanupReference,
@@ -75,6 +77,9 @@ export const codexWriter: HostWriter = {
       const stage = mkdtempSync(join(tmpdir(), 'plgnz-codex-dry-run-'));
       try {
         projectPluginForCodex(plugin.dir, stage);
+        if (shouldNamespaceSkills(opts?.namespaceSkills, false)) {
+          namespaceStagedSkills(stage, plugin.name);
+        }
         ensureNativeManifest(stage, plugin.name, version);
         validateStage(stage);
         planCodexAgentConfig(currentConfig(), ownedAgentRefs(id), agentRefs(stage, targetDir));
@@ -105,6 +110,9 @@ export const codexWriter: HostWriter = {
     const stage = mkdtempSync(join(slot, '.plgnz-stage-'));
     try {
       projectPluginForCodex(plugin.dir, stage);
+      if (shouldNamespaceSkills(opts?.namespaceSkills, false)) {
+        namespaceStagedSkills(stage, plugin.name);
+      }
       ensureNativeManifest(stage, plugin.name, version);
       validateStage(stage);
       writeFileSync(join(stage, OWNERSHIP), JSON.stringify({ source: resolved.sourceUri, pluginId: id, fingerprint: plugin.contentFingerprint ?? '' }));
@@ -740,6 +748,9 @@ function stageCodexActivation(request: Parameters<LifecycleHostDefinition['stage
   mkdirSync(stagingRoot, { recursive: true });
   const hooks = request.selection.evidenceId === codexNativeCommandHooks.evidenceId ? 'use-native-codex' : undefined;
   projectPluginForCodex(request.snapshot.packageRoot, stagingRoot, hooks);
+  if (shouldNamespaceSkills(request.snapshot.namespaceSkills, false)) {
+    namespaceStagedSkills(stagingRoot, request.snapshot.packageName);
+  }
   const version = pluginVersion(stagingRoot);
   if (!validVersionSegment(version)) throw new Error(`unsafe Codex plugin version: ${version}`);
   ensureNativeManifest(stagingRoot, request.snapshot.packageName, version);
@@ -1663,6 +1674,7 @@ function nativeProjection(request: NativeProjectionRequest): NativeProjectionDat
     assertRequestedCacheOwnership(destination, installed?.contentRoots ?? []);
     const configuredMarketplace = marketplaceOf(request.snapshot.nativeId);
     if (configuredMarketplace !== null) catalogBinding(configuredMarketplace); // Invalid config blocks Managed as well as Native.
+    if (shouldNamespaceSkills(request.snapshot.namespaceSkills, false)) return { kind: 'requires-managed', reasonId: 'skill-namespace-projection' };
     if (request.snapshot.inventory.components.agents.length > 0) return { kind: 'requires-managed', reasonId: 'native-agent-toml-projection' };
     const proof = recordedPriorSource(request.snapshot);
     if (proof !== undefined) {

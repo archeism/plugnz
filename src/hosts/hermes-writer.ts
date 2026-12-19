@@ -9,6 +9,7 @@ import { copyPythonBytecodeProtectedTree } from '../python-bytecode-cache';
 import { fingerprintTree } from '../fingerprint';
 import { capturePriorSourceRepair, priorSourceRepairAllows, recordedPriorSource, releasePriorSourceRepair, type PriorSourceProof } from '../prior-source-proof';
 import type { AddOptions, HostWriter, InstalledPlugin, PinOptions, PinOutcome } from '../host';
+import { shouldNamespaceSkills } from '../skill-namespace';
 import {
   decideHermesNativeUpdate,
   hermesCommandCompanionId,
@@ -63,7 +64,7 @@ export const hermesWriter: HostWriter = {
     const packageStage = join(stageRoot, 'package'); const companionStage = join(stageRoot, 'commands');
     mkdirSync(packageStage); mkdirSync(companionStage);
     try {
-      projectPluginForHermes(plugin.dir, packageStage, companionStage);
+      projectPluginForHermes(plugin.dir, packageStage, companionStage, shouldNamespaceSkills(opts?.namespaceSkills, false));
       validatePackage(packageStage, id);
       const hasCompanion = readdirSync(companionStage).length > 0;
       if (hasCompanion) validateCompanion(companionStage, companionId);
@@ -944,7 +945,7 @@ const hermesLifecycleDefinition: LifecycleHostDefinition = {
     const packageStage = join(stagingRoot, 'package');
     const companionStage = join(stagingRoot, 'commands');
     mkdirSync(packageStage, { recursive: true });
-    projectPluginForHermes(request.snapshot.packageRoot, packageStage, companionStage);
+    projectPluginForHermes(request.snapshot.packageRoot, packageStage, companionStage, shouldNamespaceSkills(request.snapshot.namespaceSkills, false));
     if (existsSync(companionStage) && readdirSync(companionStage).length === 0) rmSync(companionStage, { recursive: true });
     const hasCompanion = existsSync(companionStage);
     validatePackage(packageStage, request.snapshot.packageName);

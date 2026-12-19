@@ -9,7 +9,7 @@
 ## Delivered Native Shape
 
 - `plugin.json`: filtered strictly to Antigravity's 10 supported top-level fields (`name`, `description`, `displayName`, `version`, `author`, `homepage`, `repository`, `disabled`, `logo`, `suggestedPrompts`).
-- `skills/<skill>/SKILL.md` plus `scripts/`, `references/`, `examples/`, `resources/`, `assets/`.
+- `skills/<skill>/SKILL.md` plus `scripts/`, `references/`, `examples/`, `resources/`, `assets/`. Because Antigravity collapses plugin skill names into a flat bare namespace (`collapsesSkillNamespace: true`), passing `--namespace-skills` (`auto` or `always`) renames each staged skill directory to `skills/<plugin>-<skill>/` and rewrites only the top-level frontmatter `name:` field (idempotently, without double-prefixing).
 - `agents/<agent>.md`: native markdown agents.
 - `rules/AGENTS.md`: plain markdown rules with any leading YAML frontmatter stripped.
 - `mcp_config.json`: `{ "mcpServers": { "<name>": { "command", "args", "env" } | { "url" } } }`; legacy HTTP+SSE (`type: "sse"`) is refused loudly.

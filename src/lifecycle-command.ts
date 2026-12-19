@@ -6,6 +6,7 @@ import type { SyncManifest } from './sync-manifest';
 import { recoverLifecycleJournals } from './lifecycle-recovery';
 import type { FrozenSource } from './source';
 import { readLifecycleState } from './state';
+import type { SkillNamespaceMode } from './skill-namespace';
 
 export interface FrozenLifecycleCommand {
   readonly manifest: SyncManifest;
@@ -16,6 +17,7 @@ export interface FrozenLifecycleCommand {
   /** Original add argument. Carries fetch credentials that must not enter the manifest. */
   readonly transportSource?: string;
   readonly removalSelection?: readonly { readonly scopeId: string; readonly packageId: string; readonly nativeId: string }[];
+  readonly namespaceSkills?: SkillNamespaceMode;
 }
 
 export async function runFrozenLifecycle(command: FrozenLifecycleCommand): Promise<{
@@ -31,6 +33,7 @@ export async function runFrozenLifecycle(command: FrozenLifecycleCommand): Promi
     ...(command.command === undefined ? {} : { command: command.command }),
     ...(command.transportSource === undefined ? {} : { transportSource: command.transportSource }),
     ...(command.removalSelection === undefined ? {} : { removalSelection: command.removalSelection }),
+    ...(command.namespaceSkills === undefined ? {} : { namespaceSkills: command.namespaceSkills }),
     retainedSources,
   };
   let plan = await planLifecycle({ ...input, recoveryPreflight: !command.dryRun });

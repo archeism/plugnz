@@ -17,6 +17,7 @@
  * and a re-add would silently take ownership of someone else's install.
  */
 import type { AddDisposition, HostWriter, InstalledPlugin } from './host';
+import { normalizeSkillNamespaceMode, type SkillNamespaceMode, type SkillNamespaceOption } from './skill-namespace';
 import type { Mark } from './doctor';
 import { writers as allWriters } from './hosts/writers';
 import { resolveSource, type PluginSource, type SourceBinding } from './source';
@@ -79,6 +80,11 @@ export interface UpdateOptions {
   records?: readonly InstallRecord[];
   /** Complete adapter-owned identity frozen by the public command before apply. */
   nativeIdentitySnapshots?: ReadonlyMap<InstallRecord, NativeIdentitySnapshot>;
+  /**
+   * Prefix bare plugin skill names/directories with `<plugin>-` during re-staging.
+   * `true` maps to `'auto'`; `false` sets `'never'`; omitted preserves the recorded setting.
+   */
+  namespaceSkills?: SkillNamespaceOption;
 }
 
 /** The plugin name part of a host-native id (`name@marketplace` or bare name). */
@@ -206,9 +212,16 @@ export async function runUpdate(name?: string, options: UpdateOptions = {}): Pro
       continue;
     }
 
+    const effectiveNamespaceSkills: SkillNamespaceMode = options.namespaceSkills !== undefined
+      ? normalizeSkillNamespaceMode(options.namespaceSkills)
+      : (record.namespaceSkills ?? 'never');
+
     let disposition: AddDisposition | undefined;
     try {
-      await host.preflightAdd?.(plugin, resolved, { migrateLegacy: true });
+      await host.preflightAdd?.(plugin, resolved, {
+        migrateLegacy: true,
+        ...(effectiveNamespaceSkills === 'never' ? {} : { namespaceSkills: effectiveNamespaceSkills }),
+      });
       disposition = host.addDisposition?.(plugin);
     }
     catch (error) {
@@ -286,7 +299,11 @@ export async function runUpdate(name?: string, options: UpdateOptions = {}): Pro
         recordMutationStarted = true;
         mutationStarted = true;
       }
-      writerResult = await host.add(plugin, resolved, { dryRun: options.dryRun, migrateLegacy: true });
+      writerResult = await host.add(plugin, resolved, {
+        dryRun: options.dryRun,
+        migrateLegacy: true,
+        ...(effectiveNamespaceSkills === 'never' ? {} : { namespaceSkills: effectiveNamespaceSkills }),
+      });
       nativeChanged = options.dryRun !== true && writerResult !== 'unchanged';
     } catch (e) {
       findings.push(findingFor(record, e instanceof CompatibilityError && !recordMutationStarted
@@ -371,8 +388,10 @@ export async function runUpdate(name?: string, options: UpdateOptions = {}): Pro
       sourceDir: plugin.sourceDir ?? plugin.dir,
       installedFingerprint,
       ...(plugin.contentFingerprint !== undefined ? { fingerprint: plugin.contentFingerprint } : {}),
+      ...(effectiveNamespaceSkills === 'never' ? {} : { namespaceSkills: effectiveNamespaceSkills }),
     };
     delete finalized.pending;
+    if (effectiveNamespaceSkills === 'never') delete finalized.namespaceSkills;
     const next = state.map((candidate) => candidate === record ? finalized : candidate);
     try {
       save(next, finalized, resolved.snapshot.binding);
