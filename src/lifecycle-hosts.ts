@@ -3,7 +3,7 @@ import { createLifecycleHostAdapter } from './lifecycle-runtime';
 import type { PlannerHost } from './planner';
 import type { PluginSource } from './source';
 import { createClaudeCodeLifecycleHost, claudeCodeWriter } from './hosts/claude-code-writer';
-import { codexLifecycle, codexWriter } from './hosts/codex-writer';
+import { createCodexLifecycleHost, codexWriter } from './hosts/codex-writer';
 import { dcodeLifecycle, dcodeWriter } from './hosts/dcode-writer';
 import { announceCursorDryRun, cursorManagedLifecycle, cursorWriter, proveCursorSelectedLegacyAdoption } from './hosts/cursor-writer';
 import { createGrokLifecycleAdapter, grokWriter } from './hosts/grok-writer';
@@ -50,7 +50,7 @@ export const lifecyclePlannerHostKinds = [
 export function createLifecyclePlannerHosts(): readonly PlannerHost[] {
   return [
     plannerHost('claude-code', createClaudeCodeLifecycleHost(), claudeCodeWriter.plannedNativeId),
-    plannerHost('codex', codexLifecycle, codexWriter.plannedNativeId),
+    plannerHost('codex', createCodexLifecycleHost(), codexWriter.plannedNativeId),
     plannerHost('dcode', dcodeLifecycle, dcodeWriter.plannedNativeId),
     { ...plannerHost('kimi', createLifecycleHostAdapter(kimiLifecycle), kimiWriter.plannedNativeId, undefined, kimiWriter.addDisposition), samePhysicalNativeIdentity: samePhysicalKimiNativeIdentity },
     { ...plannerHost('cursor', cursorManagedLifecycle, cursorWriter.plannedNativeId, announceCursorDryRun, cursorWriter.addDisposition), proveLegacyAdoption: proveCursorSelectedLegacyAdoption },

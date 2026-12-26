@@ -33,6 +33,7 @@ import type {
   DirectivesAppliedProjection,
   DurableLifecycleOperation,
   LifecycleHostDefinition,
+  LifecycleHostAdapter,
   LifecycleReadbackData,
   LifecycleTargetIdentity,
   MutationResultData,
@@ -46,7 +47,8 @@ import type {
   TargetInstallationData,
   TargetInventoryData,
 } from '../lifecycle-host';
-import { createLifecycleHostAdapter, createTargetInventoryObservation } from '../lifecycle-runtime';
+import { managedLoaderProfiles, type LoaderFixture } from './managed-loader';
+import { createLifecycleHostAdapter, createTargetInventoryObservation, selectLifecycleRoute } from '../lifecycle-runtime';
 import { pinPluginMcpFiles } from '../mcp-write';
 import { codexHome } from '../paths';
 import { CryptoHasher, spawnSync } from '../runtime';
@@ -686,7 +688,55 @@ const codexLifecycleDefinition = {
   cleanup: async (reference) => cleanupCodexStage(reference),
 } satisfies LifecycleHostDefinition;
 
-export const codexLifecycle = createLifecycleHostAdapter(codexLifecycleDefinition);
+function probeCodexLoader({ home, write, run }: LoaderFixture): PackageSemantic[] {
+  const root = join(home, '.codex');
+  const plugin = join(root, 'plugins/cache/compat/plugnz-check/1.0.0');
+  const config = 'check_for_update_on_startup = false\n[analytics]\nenabled = false\n[plugins."plugnz-check@compat"]\nenabled = true\n';
+  const manifest = { name: 'plugnz-check', version: '1.0.0', description: 'Loader fixture', skills: './skills/' };
+  const native = join(plugin, '.codex-plugin/plugin.json');
+  write(join(root, 'config.toml'), config);
+  write(native, JSON.stringify(manifest));
+  write(join(plugin, 'skills/ordinary/SKILL.md'), '---\nname: ordinary\ndescription: Loader check\n---\nFixture.');
+  write(join(plugin, 'skills/manual/SKILL.md'), '---\nname: manual\ndescription: Explicit check\n---\nFixture.');
+  const prompt = () => run(['debug', 'prompt-input', 'loader-check']);
+  const before = prompt();
+  if (!before.includes('plugnz-check:ordinary')) return [];
+  const features: PackageSemantic[] = ['ordinary-skills'];
+  if (before.includes('plugnz-check:manual')) {
+    write(join(plugin, 'skills/manual/agents/openai.yaml'), 'policy:\n  allow_implicit_invocation: false\n');
+    const after = prompt();
+    if (after.includes('plugnz-check:ordinary') && !after.includes('plugnz-check:manual')) {
+      features.push('model-invocation-control', 'commands');
+    }
+  }
+  // An unsupported role or MCP declaration must not invalidate ordinary skills.
+  write(join(root, 'review.toml'), 'name = "plugnz-check:review"\ndescription = "Fixture role"\ndeveloper_instructions = "Fixture."\n');
+  write(join(root, 'config.toml'), config + '[agents."plugnz-check:review"]\nconfig_file = "review.toml"\n');
+  if (prompt().includes('plugnz-check:review')) features.push('agents');
+  write(join(root, 'config.toml'), config);
+  write(native, JSON.stringify({ ...manifest, mcpServers: './.mcp.json' }));
+  write(join(plugin, '.mcp.json'), '{"mcpServers":{"mcp-check":{"command":"plugnz-inert-fixture","enabled":false}}}');
+  const output = run(['mcp', 'list', '--json']);
+  if (output) {
+    try {
+      const servers: unknown = JSON.parse(output);
+      if (Array.isArray(servers) && servers.some(s => s?.name === 'mcp-check' && s.transport?.command === 'plugnz-inert-fixture')) features.push('mcp');
+    } catch { /* Unrecognized MCP inventory does not block unrelated skills. */ }
+  }
+  return features;
+}
+
+export function createCodexLifecycleHost(): LifecycleHostAdapter {
+  const profilesFor = managedLoaderProfiles(codexLifecycleDefinition, resolveCodexBinary, probeCodexLoader, 'projected');
+  return {
+    ...createLifecycleHostAdapter(codexLifecycleDefinition),
+    decideRoute(request) {
+      return selectLifecycleRoute('codex', profilesFor(request), request);
+    },
+  };
+}
+
+export const codexLifecycle = createCodexLifecycleHost();
 
 function codexRouteProfile(
   detectedVersion: string,

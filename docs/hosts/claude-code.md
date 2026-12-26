@@ -46,7 +46,7 @@ deletes only its marked plugin copy and drops the wrapper only once it is empty.
 ## Lifecycle
 
 Lifecycle admission requires both an observed executable version and evidence
-for that release. Managed loader/store profiles currently cover `2.1.275`
+for that release. Recorded managed loader/store profiles cover `2.1.275`
 (the native loader and command-root probe above), `2.1.285` (the isolated
 oh-my-ai skills, MCP, and resource proof in
 [`oh-my-ai-native-host-compat-20261015.json`](../evidence/oh-my-ai-native-host-compat-20261015.json)),
@@ -57,14 +57,11 @@ The 2.1.296 probe used separate `OPEN_PLUGIN_CLAUDE_CODE_ROOT` and
 `CLAUDE_CONFIG_DIR` roots, without provider authentication: native `plugin details`
 loaded a skill and command, observed a same-version skill-directory refresh,
 then observed restoration of the original source and removal from `plugin list`.
-This proves the Managed store route; it does not add a native remote-update contract. A successfully
-parsed older, intermediate, or future release is still `capability.unverified`:
-a version string alone is not proof of its registry layout or semantics.
-This is an evidence inventory, not a claim those other releases are incompatible.
-To extend it, reproduce loader/store, same-version refresh, activation/readback,
-and recovery behavior for the actual release and record that evidence before
-adding its profile. Native-update contract evidence is evaluated separately;
-it does not establish the broader Managed contract for another release.
+On an unlisted release, [the isolated loader check](../managed-loader.md)
+can establish managed capabilities for the detected executable. It tests
+directory-based command discovery and checks the manual-only policy with
+the SDK before accepting packages that need it. Native remote updates still
+require separate exact-release evidence.
 
 `add` stages beside the cache slot, validates canonical/native manifest identity
 and native content directories, writes a `.plgnz-install.json`

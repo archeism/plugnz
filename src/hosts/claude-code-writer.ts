@@ -13,7 +13,8 @@ import { shouldNamespaceSkills, type SkillNamespaceOption } from '../skill-names
 import { namespaceStagedSkills } from '../skill-namespace-write';
 import type { PluginSource, ResolvedSource } from '../source';
 import { tomlCommandMarkdown } from '../conversion';
-import { claudeCode, mcpCandidates, observeClaudeCodeVersion, pluginsDir } from './claude-code';
+import { managedLoaderProfiles, type LoaderFixture } from './managed-loader';
+import { claudeBinary, claudeCode, mcpCandidates, observeClaudeCodeVersion, pluginsDir } from './claude-code';
 import { assertClaudeMarketplaceSource } from './claude-native-schema';
 import { pinPluginMcpFiles } from '../mcp-write';
 
@@ -211,6 +212,7 @@ function stagePlugin(
   fallbackName: string,
   fallbackVersion: string,
   namespaceSkills?: SkillNamespaceOption,
+  commandDirectory = false,
 ): void {
   cpSync(source, stage, { recursive: true });
   assertNoSymlinks(stage);
@@ -242,7 +244,7 @@ function stagePlugin(
   }
   projectNativeMcp(stage);
   projectRootCommandsToNative(stage);
-  projectNativeCommands(stage, native);
+  projectNativeCommands(stage, native, commandDirectory);
   const nativeManifest = parseManifest(native, 'Claude Code');
   if (nativeManifest.name !== canonicalManifest.name || (canonicalManifest.version !== undefined && nativeManifest.version !== canonicalManifest.version)) throw new Error('Claude Code native manifest identity does not match the canonical manifest');
   for (const path of [join(stage, 'skills'), join(stage, 'commands'), join(stage, '.claude', 'commands')]) {
@@ -310,8 +312,8 @@ function projectRootCommandsToNative(stage: string): void {
   }
 }
 
-/** Claude Code only discovers plugin commands from an explicit manifest list. */
-function projectNativeCommands(stage: string, native: string): void {
+/** Some loaders silently skip explicit files but discover the same directory. */
+function projectNativeCommands(stage: string, native: string, commandDirectory: boolean): void {
   const commandsRoot = join(stage, '.claude', 'commands');
   if (!existsSync(commandsRoot)) return;
   const commands = readdirSync(commandsRoot).filter(file => file.endsWith('.md')).sort().map(file => `./.claude/commands/${file}`);
@@ -321,10 +323,12 @@ function projectNativeCommands(stage: string, native: string): void {
   const manifest = parsed as Record<string, unknown>;
   if (manifest['commands'] !== undefined) {
     const listed = manifest['commands'];
+    if (commandDirectory && listed === './.claude/commands/') return;
     if (!Array.isArray(listed) || !commands.every(command => listed.includes(command))) throw new Error('Claude Code manifest does not enumerate every native Markdown command');
-    return;
+    if (!commandDirectory) return;
+    if (listed.length !== commands.length) throw new Error('Claude Code command directory cannot replace additional manifest entries');
   }
-  manifest['commands'] = commands;
+  manifest['commands'] = commandDirectory ? './.claude/commands/' : commands;
   writeFileSync(native, JSON.stringify(manifest, null, 2));
 }
 
@@ -749,28 +753,102 @@ interface ClaudeRouteFacts {
 
 export const claudeProvenNativeRemoteUpdates: readonly ClaudeNativeRemoteUpdateContract[] = [];
 
+/** Both skills must be user-callable. Only the ordinary skill may enter model context. */
+function probeClaudeInvocationPolicy(run: LoaderFixture['run']): boolean {
+  const input = ['initialize', 'get_context_usage'].map(subtype => JSON.stringify({
+    type: 'control_request', request_id: subtype, request: { subtype },
+  }) + '\n').join('');
+  const output = run(['--print', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'], input);
+  let user = false;
+  let model = false;
+  for (const line of output.trim().split('\n')) {
+    try {
+      const result = JSON.parse(line)?.response;
+      if (result?.subtype !== 'success') continue;
+      const has = (items: unknown, name: string) =>
+        Array.isArray(items) && items.some(item => item?.name === 'plugnz-check:' + name);
+      if (result.request_id === 'initialize') {
+        const commands = result.response?.commands;
+        user = has(commands, 'ordinary') && has(commands, 'manual');
+      }
+      if (result.request_id === 'get_context_usage') {
+        const skills = result.response?.skills?.skillFrontmatter;
+        model = has(skills, 'ordinary') && !has(skills, 'manual');
+      }
+    } catch { return false; }
+  }
+  return user && model;
+}
+
+function probeClaudeLoader({ home, write, run }: LoaderFixture): PackageSemantic[] {
+  const root = join(home, '.claude');
+  const store = join(root, 'plugins');
+  const market = join(store, 'marketplaces', 'compat');
+  const plugin = join(market, 'plugnz-check');
+  const id = 'plugnz-check@compat';
+  const version = '1.0.0';
+  const now = new Date().toISOString();
+  write(join(root, 'settings.json'), JSON.stringify({ enabledPlugins: { [id]: true } }));
+  write(join(store, 'known_marketplaces.json'), JSON.stringify({ compat: {
+    source: { source: 'directory', path: market }, installLocation: market, lastUpdated: now, autoUpdate: false,
+  } }));
+  write(join(store, 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: {
+    [id]: [{ scope: 'user', installPath: plugin, version, installedAt: now, lastUpdated: now }],
+  } }));
+  write(join(market, '.claude-plugin/marketplace.json'), JSON.stringify({
+    name: 'compat', owner: { name: 'plugnz' }, plugins: [{ name: 'plugnz-check', source: './plugnz-check' }],
+  }));
+  const manifest = { name: 'plugnz-check', version, description: 'Loader fixture', skills: './skills/' };
+  const native = join(plugin, '.claude-plugin/plugin.json');
+  write(native, JSON.stringify(manifest));
+  write(join(plugin, 'skills/ordinary/SKILL.md'), '---\nname: ordinary\ndescription: Loader check\n---\nFixture.');
+  write(join(plugin, 'skills/manual/SKILL.md'), '---\nname: manual\ndescription: Explicit check\ndisable-model-invocation: true\n---\nFixture.');
+  const inventory = () => {
+    const details = run(['plugin', 'details', id]);
+    return details.includes(id) ? details : '';
+  };
+  const listedSkills = (details: string) => /^\s*Skills \(\d+\) +(.+)$/mu.exec(details)?.[1]?.split(/,\s*/u) ?? [];
+  const skills = listedSkills(inventory());
+  if (!skills.includes('ordinary')) return [];
+  const features: PackageSemantic[] = ['ordinary-skills'];
+  // Query the SDK before adding the inert MCP declaration. No user turn or provider call.
+  if (skills.includes('manual') && probeClaudeInvocationPolicy(run)) features.push('model-invocation-control');
+
+  write(native, JSON.stringify({ ...manifest, commands: './.claude/commands/' }));
+  write(join(plugin, '.claude/commands/command-check.md'), 'Fixture.');
+  write(join(plugin, 'agents/role-check.md'), '---\nname: role-check\ndescription: Agent check\n---\nFixture.');
+  write(join(plugin, '.mcp.json'), '{"mcpServers":{"mcp-check":{"command":"plugnz-inert-fixture"}}}');
+  const details = inventory();
+  if (listedSkills(details).includes('command-check')) features.push('commands');
+  if (/^\s*Agents \(1\) +role-check\b/mu.test(details)) features.push('agents');
+  if (/^\s*MCP servers \(1\) +mcp-check\b/mu.test(details)) features.push('mcp');
+  return features;
+}
+
 export function createClaudeCodeLifecycleHost(input?: {
   contracts?: readonly ClaudeNativeRemoteUpdateContract[];
 }): LifecycleHostAdapter {
   const definition = claudeCodeLifecycleDefinition(input?.contracts ?? claudeProvenNativeRemoteUpdates);
   const adapter = createLifecycleHostAdapter(definition);
+  const profilesFor = managedLoaderProfiles(definition, claudeBinary, probeClaudeLoader, 'native-markdown');
   return {
     ...adapter,
     decideRoute(request) {
-      const decision = adapter.decideRoute(request);
+      const profiles = profilesFor(request);
+      const decision = selectLifecycleRoute(definition.id, profiles, request);
       if (decision.kind !== 'selected') return decision;
       if (request.operation !== 'install' && request.operation !== 'update') return decision;
-      const selectedProfile = definition.evidenceProfiles.find(profile => profile.evidenceId === decision.evidenceId);
+      const selectedProfile = profiles.find(profile => profile.evidenceId === decision.evidenceId);
       if (selectedProfile?.packageFormat === 'portable-hooks'
         && request.snapshot.inventory.hookDeclarations.some(declaration => declaration.form === 'portable-hooks')
         && !claudeReflectionPermissionsSupported(request.snapshot.inventory, request.snapshot.packageRoot)) {
-        return selectLifecycleRoute(definition.id, definition.evidenceProfiles.map(profile => ({
+        return selectLifecycleRoute(definition.id, profiles.map(profile => ({
           ...profile, semantics: { ...profile.semantics, 'ordinary-skills': 'unsupported', agents: 'unsupported', 'permissions-preprocessing': 'unsupported' },
         })), request);
       }
       if (request.snapshot.inventory.componentDefinitions.some(component =>
         component.kind === 'agent' && (component.root !== 'agents' || component.dialect !== 'markdown'))) {
-        return selectLifecycleRoute(definition.id, definition.evidenceProfiles.map(profile => ({
+        return selectLifecycleRoute(definition.id, profiles.map(profile => ({
           ...profile, semantics: { ...profile.semantics, agents: 'unsupported' },
         })), request);
       }
@@ -779,12 +857,12 @@ export function createClaudeCodeLifecycleHost(input?: {
       if (policies.some(policy => !policy.modelInvocable && !policy.declarations.some(declaration =>
         declaration.dialect === 'claude-frontmatter' && declaration.field === 'disable-model-invocation' &&
         declaration.direction === 'model' && declaration.allowed === false))) {
-        return selectLifecycleRoute(definition.id, definition.evidenceProfiles.map(profile => ({
+        return selectLifecycleRoute(definition.id, profiles.map(profile => ({
           ...profile, semantics: { ...profile.semantics, 'model-invocation-control': 'unsupported' },
         })), request);
       }
       if (!autoUpdateControlBlocked(request.nativeId)) return decision;
-      return selectLifecycleRoute(definition.id, profilesWithoutAutoUpdate(definition.evidenceProfiles), request);
+      return selectLifecycleRoute(definition.id, profilesWithoutAutoUpdate(profiles), request);
     },
   };
 }
@@ -924,7 +1002,7 @@ function claudeCodeLifecycleDefinition(contracts: readonly ClaudeNativeRemoteUpd
       if ('snapshot' in request && result.kind === 'requires-managed') {
         for (const path of ['known_marketplaces.json', 'installed_plugins.json', '../settings.json']) assertManagedPath(resolve(join(pluginsDir(), path)));
         assertManagedPath(cacheSlot(request.snapshot.nativeId, slotVersion(request.snapshot.inventory.package.version, request.snapshot.immutableRevision)));
-        if (!matchingForeignLifecycleCatalog(request.snapshot.nativeId, request.snapshot.scopeId, request.snapshot.target, request.snapshot.packageRoot, request.snapshot.inventory.package.version ?? request.snapshot.immutableRevision)) validateLifecycleCatalog(request.snapshot.nativeId, request.snapshot.scopeId);
+        if (!matchingForeignLifecycleCatalog(request.snapshot.nativeId, request.snapshot.scopeId, request.snapshot.target, request.snapshot.packageRoot, request.snapshot.inventory.package.version ?? request.snapshot.immutableRevision, detectedVersion)) validateLifecycleCatalog(request.snapshot.nativeId, request.snapshot.scopeId);
       }
       if (!('snapshot' in request) && request.operation === 'retire') validateLifecycleCatalogRetirement(request.activation.nativeId, request.activation.scopeId);
       return result;
@@ -946,6 +1024,7 @@ function claudeCodeLifecycleDefinition(contracts: readonly ClaudeNativeRemoteUpd
         request.snapshot.packageName,
         slotVersion(request.snapshot.inventory.package.version, request.snapshot.immutableRevision),
         request.snapshot.namespaceSkills,
+        usesCommandDirectory(detectedVersion) && request.selection.route === 'managed',
       );
       return { stagingId: `${request.snapshot.attemptId}:${request.snapshot.operationId}`, stagingRoot };
     },
@@ -968,7 +1047,7 @@ function claudeCodeLifecycleDefinition(contracts: readonly ClaudeNativeRemoteUpd
     captureActivationPreparation: async (projection, projectedFingerprint) => {
       const installPath = cacheSlot(projection.nativeId, slotVersion(projection.packageVersion, projection.sourceRevision));
       const prior = claudeReadback(projection, 'none', detectedVersion);
-      const nativeCatalog = matchingForeignLifecycleCatalog(projection.nativeId, projection.scopeId, projection.target, projection.stagingRoot, slotVersion(projection.packageVersion, projection.sourceRevision));
+      const nativeCatalog = matchingForeignLifecycleCatalog(projection.nativeId, projection.scopeId, projection.target, projection.stagingRoot, slotVersion(projection.packageVersion, projection.sourceRevision), projection.detectedVersion);
       return {
         prior,
         expected: {
@@ -1216,6 +1295,10 @@ const OH_MY_AI_INSTALL_SEMANTICS = new Set<PackageSemantic>([
   'retention-safety',
 ]);
 
+function usesCommandDirectory(version: string | undefined): boolean {
+  return version !== undefined && !CLAUDE_MANAGED_RELEASES.has(version);
+}
+
 function observeClaudeInstallations(target: LifecycleReadbackData['target'], version: string | undefined): TargetInstallationData[] {
   assertLifecycleMarketplaceEnvelope(version);
   const registry = readRegistry(join(pluginsDir(), 'installed_plugins.json'));
@@ -1272,7 +1355,7 @@ function observeClaudeInstallations(target: LifecycleReadbackData['target'], ver
         : { kind: 'unmanaged' },
       presence: 'present',
       enablement: on ? 'enabled' : 'disabled',
-      activation: on ? (lifecycleCatalogConforms(id, installPath, target) ? 'active' : 'nonconforming') : 'inactive',
+      activation: on ? (lifecycleCatalogConforms(id, installPath, target, version) ? 'active' : 'nonconforming') : 'inactive',
       ...(observedRoute !== undefined ? { observedRoute } : {}),
       installedFingerprint: digest,
       installedVersion: typeof row['version'] === 'string' ? row['version'] : null,
@@ -1376,7 +1459,7 @@ function claudeReadback(
     route: installedRoute(installPath),
     presence: 'present',
     enablement: enabled ? 'enabled' : 'disabled',
-    activation: enabled ? (lifecycleCatalogConforms(identity.nativeId, installPath, identity.target) ? 'active' : 'unknown') : 'inactive',
+    activation: enabled ? (lifecycleCatalogConforms(identity.nativeId, installPath, identity.target, version) ? 'active' : 'unknown') : 'inactive',
     transition: settledTransition(),
     installedFingerprint: digest,
     contentRoots: lifecycleContentRoots(identity.nativeId, installPath, digest),
@@ -1467,7 +1550,7 @@ function registeredLifecycleCatalogMember(nativeId: string): { root: string; mem
   return { root, member, entry: selected[0] };
 }
 
-function matchingForeignLifecycleCatalog(nativeId: string, scopeId: string, target: LifecycleReadbackData['target'], packageRoot: string, version: string): string | null {
+function matchingForeignLifecycleCatalog(nativeId: string, scopeId: string, target: LifecycleReadbackData['target'], packageRoot: string, version: string, cliVersion: string | undefined): string | null {
   const catalog = registeredLifecycleCatalogMember(nativeId);
   if (catalog === null || catalog.root === lifecycleCatalogRoot(nativeId)) return null;
   // The canonical Source scope is the binding proof; matching names or matching bytes alone never grant ownership.
@@ -1476,7 +1559,7 @@ function matchingForeignLifecycleCatalog(nativeId: string, scopeId: string, targ
   if (!existsSync(join(catalog.member, '.claude-plugin', 'plugin.json'))) return null;
   const proof = mkdtempSync(join(tmpdir(), 'plgnz-claude-native-member-'));
   try {
-    stagePlugin(packageRoot, join(proof, 'incoming'), nativeId.slice(0, nativeId.indexOf('@')), version);
+    stagePlugin(packageRoot, join(proof, 'incoming'), nativeId.slice(0, nativeId.indexOf('@')), version, undefined, usesCommandDirectory(cliVersion));
     // The foreign catalog is the runtime input, not an input to our projector.
     // Synthesizing its missing native declarations would prove a different plugin.
     cpSync(catalog.member, join(proof, 'native'), { recursive: true });
@@ -1605,17 +1688,22 @@ function installLifecycleCatalog(nativeId: string, scopeId: string, stagingRoot:
   writeMarketplaces(file, { ...known, [market]: { ...previous, source: { source: 'directory', path: root }, installLocation: root, lastUpdated: new Date().toISOString() } });
 }
 
-function lifecycleCatalogConforms(nativeId: string, installPath: string, target: LifecycleReadbackData['target']): boolean {
+function lifecycleCatalogConforms(nativeId: string, installPath: string, target: LifecycleReadbackData['target'], version: string | undefined): boolean {
   const market = marketplaceName(nativeId);
   if (market === undefined) return false;
   const registered = registeredLifecycleCatalogMember(nativeId);
   const owner = readOwnership(installPath);
   if (owner?.pluginId !== nativeId) return false;
+  // Re-project old command file lists even if the authored package is byte-identical.
+  if (usesCommandDirectory(version) && existsSync(join(installPath, '.claude', 'commands'))) {
+    const manifest = join(installPath, '.claude-plugin', 'plugin.json');
+    if (!existsSync(manifest) || Array.isArray(JSON.parse(readFileSync(manifest, 'utf8')).commands)) return false;
+  }
   const ownerScopeId = owner.scopeId ?? resolveLegacyV1MarkerScopeId({ target, nativeId, marker: owner, installedFingerprint: fingerprintTree(installPath), installedRoot: installPath });
   if (registered !== null && registered.root !== lifecycleCatalogRoot(nativeId)) {
     if (ownerScopeId === undefined) return false;
     const manifest = existsSync(join(installPath, '.plugin', 'plugin.json')) ? join(installPath, '.plugin', 'plugin.json') : join(installPath, 'plugin.json');
-    return matchingForeignLifecycleCatalog(nativeId, ownerScopeId, target, installPath, parseManifest(manifest, 'canonical').version ?? '') !== null;
+    return matchingForeignLifecycleCatalog(nativeId, ownerScopeId, target, installPath, parseManifest(manifest, 'canonical').version ?? '', version) !== null;
   }
   const known = readMarketplaces(join(pluginsDir(), 'known_marketplaces.json'))[market];
   if (!isRecord(known) || !isRecord(known['source']) || known['source']['source'] !== 'directory' || known['source']['path'] !== lifecycleCatalogRoot(nativeId) || known['installLocation'] !== lifecycleCatalogRoot(nativeId)) return false;
@@ -1785,7 +1873,7 @@ function captureRollback(attemptId: string, operationId: string, nativeId: strin
 
 function mutateInstall(handle: DurableLifecycleOperation, stagingRoot: string): { receiptId: string; changed: boolean } {
   if (handle.projectedFingerprint === null) throw new Error('claude-code activation is missing its sealed fingerprint');
-  const nativeCatalog = matchingForeignLifecycleCatalog(handle.nativeId, handle.scopeId, handle.target, stagingRoot, slotVersion(handle.packageVersion, handle.sourceRevision));
+  const nativeCatalog = matchingForeignLifecycleCatalog(handle.nativeId, handle.scopeId, handle.target, stagingRoot, slotVersion(handle.packageVersion, handle.sourceRevision), handle.detectedVersion);
   if (nativeCatalog === null) validateLifecycleCatalog(handle.nativeId, handle.scopeId);
   const capturedEntry = handle.expected.contentRoots.find(root => root.label === 'selected-catalog-entry');
   const ownedEntryPath = join(lifecycleCatalogRoot(handle.nativeId), '.claude-plugin', 'marketplace.json');

@@ -19,8 +19,9 @@ Lifecycle-created markers additionally retain the canonical deployment `scopeId`
 source identity is stable by canonical scope, not by the mutable content hash.
 Native inventory reads these fields rather than inventing a different scope, and
 readback obtains the installed route from the marker, including after rollback.
-The Managed install/update/retire profile remains version-gated and retains its
-existing per-component capability limits. `test/codex-sync-public.test.ts` proves
+Unlisted releases can use managed install, update and retirement after
+[an isolated loader check](../managed-loader.md). The installer checks the
+capabilities each package needs and keeps native marketplace upgrades pinned. `test/codex-sync-public.test.ts` proves
 the public CLI bootstrap, changed-byte update, canonical ownership, and offline
 retirement against the documented native store with an isolated version boundary;
 it is not proof of a real native marketplace-upgrade invocation.

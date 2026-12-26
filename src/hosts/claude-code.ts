@@ -69,7 +69,7 @@ export function observeClaudeCodeVersion(
   }
 }
 
-function claudeBinary(env: Record<string, string | undefined>): string | undefined {
+export function claudeBinary(env: Record<string, string | undefined> = process.env): string | undefined {
   const explicit = env['OPEN_PLUGIN_CLAUDE_CODE_BIN'];
   if (explicit !== undefined) return explicit;
   const pathEnv = env['PATH'];
